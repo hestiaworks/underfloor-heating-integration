@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- The slab tile: one rounded corner, as the boiler's and nspanel_companion's icons. -->
+  <path d="M48 0H256V256H0V48A48 48 0 0 1 48 0Z" fill="#0E1012"/>
+  <!-- One floor loop: a serpentine pipe. -->
+  <path fill="none" stroke="#F36D21" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"
+        d="M64 196 V84 a20 20 0 0 1 40 0 V172 a20 20 0 0 0 40 0 V84 a20 20 0 0 1 40 0 V196"/>
+</svg>
