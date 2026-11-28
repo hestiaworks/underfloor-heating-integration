@@ -498,6 +498,9 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .ctable th{font:600 11px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);text-align:left;padding:12px 20px;white-space:nowrap;border-bottom:1px solid var(--line)}
 .ctable td{padding:10px 20px;vertical-align:middle;border-bottom:1px solid var(--line)}
 .ctable td.part{white-space:nowrap;width:auto}
+.ctable td.num .inpu{justify-content:flex-end}
+.ctable td.num .inpu .inp{width:72px}
+.ctable td.num .inpu .small:empty{display:none}
 .ctable tr:last-child td{border-bottom:0}
 .ctable td.num,.ctable th.num{text-align:right;width:120px;white-space:nowrap}
 .ctable td:first-child,.ctable th:first-child{width:72px}
@@ -835,6 +838,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   _click(e) {
     const el = e.target.closest("[data-act]");
     if (!el || el.disabled) return;
+    if (el.tagName === "A" && el.getAttribute("href") === "#") e.preventDefault();
     const act = el.dataset.act;
     const v = el.dataset.v;
     if (act === "tab") this._set({ tab: v, setup: null, openInfo: null });
@@ -939,6 +943,10 @@ class UnderfloorHeatingPage extends HTMLElement {
   _appbar() {
     const status = this._data?.status || "Idle";
     const label = { Guard: "Guard", Summer: "Summer", Heating: "Heating", Idle: "Idle" }[status] || status;
+    if (this._s.setup && this._s.guide) {
+      return `<div class="appbar"><span class="mark"></span><div class="crumb"><a href="#" data-act="guide-done">Underfloor heating</a><span class="sep">/</span><div class="appname">Calibrate flow</div></div><span class="spacer"></span>
+        <button class="btn quiet" data-act="guide-done">Close</button></div>`;
+    }
     if (this._s.setup) {
       return `<div class="appbar"><span class="mark"></span><div class="crumb"><a href="#" data-act="setup-exit">Underfloor heating</a><span class="sep">/</span><div class="appname">Set up</div></div><span class="spacer"></span>
         <span class="small hide-sm">Step ${this._s.setup} of 4</span><button class="btn quiet" data-act="setup-exit">Finish later</button></div>`;
@@ -1154,7 +1162,10 @@ class UnderfloorHeatingPage extends HTMLElement {
       return;
     }
     this._s.setup = n;
-    if (n === 3) await this._calibrateAt(this._firstMissing());
+    if (n === 3) {
+      const first = this._firstMissing();
+      await this._calibrateAt(first === 8 && this._s.guide ? 0 : first);  // from Settings with every reading in: calibrate again
+    }
     this._render();
   }
 
@@ -1498,9 +1509,9 @@ class UnderfloorHeatingPage extends HTMLElement {
         <div><div class="lbl">Start the pump after the first valve opens</div>${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, unit: "min", aria: "Start delay" })}<div class="small">Valve actuators need 2–4 min to open.${data?.setup?.actuator_measured ? ` Measured on yours: ${dur(data.setup.actuator_measured)}.` : ""}</div></div>
         <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, unit: "min", aria: "Stop delay" })}</div>
       </div></div>
-      <div class="row tall wrapsm"><div class="grow"><div>Flow through one loop · l/min</div><div class="sub">Rotameter readings from Calibrate flow. With 2–5 loops open the module estimates between the two rows.</div></div><button class="btn sm quiet" data-act="guide" data-v="cal">${Object.keys(s.flow_one || {}).length ? "Calibrate again" : "Calibrate"}</button></div>
+      <div class="row tall wrapsm"><div class="grow"><div>Flow through one loop · l/min</div><div class="sub">Rotameter readings through one loop. Type them here, or let Calibrate flow set the valves and the pump for you. With 2–5 loops open the module estimates between the two rows.</div></div><button class="btn sm quiet" data-act="guide" data-v="cal">${Object.keys(s.flow_one || {}).length ? "Calibrate again" : "Calibrate"}</button></div>
       <div class="tscroll"><table class="ctable"><tr><th></th>${CAL_ORDER.map((k) => `<th class="num">${k ? "Speed " + k : "Pump off"}</th>`).join("")}</tr>
-        ${[["One loop open", "flow_one"], ["All six open", "flow_all"]].map(([name, key]) => `<tr><td class="part">${name}</td>${CAL_ORDER.map((k) => { const v = s[key]?.[String(k)]; return `<td class="num${k === s.pump_speed ? " cur" : v == null ? " pend" : ""}">${v == null ? "—" : f1(v)}</td>`; }).join("")}</tr>`).join("")}</table></div></div></section>`);
+        ${[["One loop open", "flow_one"], ["All six open", "flow_all"]].map(([name, key]) => `<tr><td class="part">${name}</td>${CAL_ORDER.map((k) => { const v = s[key]?.[String(k)]; return `<td class="num${k === s.pump_speed ? " cur" : ""}">${this._num(`settings.${key}.${k}`, v, { step: 0.1, min: 0, aria: `${name} · ${k ? "speed " + k : "pump off"} · l/min`, nullable: true })}</td>`; }).join("")}</tr>`).join("")}</table></div></div></section>`);
 
     // Loops: one row each, Edit opens the loop's editor in place
     const typeInfo = this._info("s-type", "Normally open or normally closed", "A normally open (NO) actuator lets water through when it has no power and needs power to close. A normally closed (NC) one is the reverse. After a power cut every normally open loop opens, which is safe because the mixing valve still limits the water. The page always shows the valve, not the relay.");

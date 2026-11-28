@@ -147,7 +147,7 @@ def speed_key(s: Settings, pump_on: bool | None) -> str:
 
 
 def calibrated(s: Settings) -> bool:
-    return str(s.pump_speed) in s.flow_one
+    return s.flow_one.get(str(s.pump_speed)) is not None
 
 
 def shared_loops(cfg: Config) -> set[int]:

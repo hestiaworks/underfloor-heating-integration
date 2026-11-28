@@ -65,3 +65,10 @@ def test_accumulate():
     assert day.open_min == {1: 2.0, 2: 1.0}
     assert day.pump_min == 1.0
     assert round(day.kwh, 3) == 0.03
+
+
+def test_a_cleared_reading_counts_as_missing():
+    from custom_components.underfloor_heating.model import calibrated
+    s = Settings(pump_speed=2, flow_one={"2": None, "1": 1.2}, flow_all={"2": None})
+    assert calibrated(s) is False
+    assert loop_flow(s, 3, None) is None
