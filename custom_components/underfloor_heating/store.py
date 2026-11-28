@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DAYS_KEEP, LOG_DAYS, STORE_KEY, STORE_VERSION
-from .decide import Guard, LoopState
+from .decide import Demand, Guard, LoopState
 from .model import Config, default_config
 from .rooms import RoomState
 from .stats import DayStats
@@ -50,6 +50,7 @@ class UfhStore:
         self.loops: dict[int, LoopState] = {}
         self.rooms: dict[str, RoomState] = {}
         self.heard: set[str] = set()
+        self.demands: dict[str, Demand] = {}  # the last demand per room, so a restart forgets nothing
         self.guard = Guard("ok", None)
         self.links: dict[str, Link] = {}
         self.days: dict[str, DayStats] = {}
@@ -64,6 +65,8 @@ class UfhStore:
         self.loops = {int(k): LoopState(**_known(LoopState, v)) for k, v in (data.get("loops") or {}).items()}
         self.rooms = {k: RoomState(**_known(RoomState, v)) for k, v in (data.get("rooms") or {}).items()}
         self.heard = set(data.get("heard") or [])
+        self.demands.clear()
+        self.demands.update({k: Demand(**_known(Demand, v)) for k, v in (data.get("demands") or {}).items()})
         self.guard = Guard(**_known(Guard, data.get("guard"))) if data.get("guard") else Guard("ok", None)
         self.links = {d: Link(**_known(Link, v)) for d, v in (data.get("links") or {}).items()}
         self.days = {}
@@ -82,6 +85,7 @@ class UfhStore:
             "loops": {str(n): asdict(s) for n, s in self.loops.items()},
             "rooms": {k: asdict(v) for k, v in self.rooms.items()},
             "heard": sorted(self.heard),
+            "demands": {k: asdict(v) for k, v in self.demands.items()},
             "guard": asdict(self.guard),
             "links": {d: asdict(link) for d, link in self.links.items()},
             "days": {k: {**asdict(v), "open_min": {str(n): m for n, m in v.open_min.items()}}

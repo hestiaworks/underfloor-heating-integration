@@ -1,5 +1,7 @@
 """pytest-homeassistant-custom-component needs custom integrations enabled."""
 
+import asyncio
+
 import pytest
 
 
@@ -43,13 +45,23 @@ class FakeHouse:
         self.set_supply(38.0)
         self.set_return(32.0)
 
+        self.delay = 0.0  # seconds before the board reports a write back, like Zigbee2MQTT
+
         async def handle(call):
             ids = call.data["entity_id"]
             for entity_id in [ids] if isinstance(ids, str) else ids:
                 self.calls.append((call.service, entity_id))
                 state = hass.states.get(entity_id)
-                if state is not None and state.state != "unavailable":
-                    hass.states.async_set(entity_id, "on" if call.service == "turn_on" else "off", state.attributes)
+                if state is None or state.state == "unavailable":
+                    continue
+                value = "on" if call.service == "turn_on" else "off"
+                if self.delay:
+                    async def report(eid=entity_id, v=value, attrs=state.attributes):
+                        await asyncio.sleep(self.delay)
+                        hass.states.async_set(eid, v, attrs)
+                    hass.async_create_task(report())
+                else:
+                    hass.states.async_set(entity_id, value, state.attributes)
 
         hass.services.async_register("switch", "turn_on", handle)
         hass.services.async_register("switch", "turn_off", handle)

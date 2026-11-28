@@ -12,7 +12,7 @@ PROBLEM_NAMES = {
     "supply_cutoff": "Supply cut-off", "supply_high": "Supply high", "supply_sensor": "Supply sensor missing",
     "valve_unknown": "Valve state unknown", "pump_power_on": "Pump plug power-on", "manual_hold": "Loop held by hand",
     "manual_loops": "Loops set by hand", "window_pause": "Loop paused for a window",
-    "standby_loop": "Loop standing by", "calibration": "Flow calibration",
+    "standby_loop": "Loop standing by", "calibration": "Flow calibration", "setup_override": "Setup holding the loops",
 }
 
 

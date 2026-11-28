@@ -90,10 +90,10 @@ async def test_settings_validation(hass, ufh, hass_ws_client):
     err = await fails(client, 2, "settings/save", config=cfg)
     assert "cut-off" in err["message"]
     cfg["settings"]["guard_cut"] = 50
-    cfg["loops"]["2"]["name"] = "Sofa"
+    cfg["loops"]["2"]["name"] = "Centre"
     saved = await ask(client, 3, "settings/save", config=cfg)
-    assert saved["loops"]["2"]["name"] == "Sofa"
-    assert rt(hass, ufh).store.config.loops[2].name == "Sofa"
+    assert saved["loops"]["2"]["name"] == "Centre"
+    assert rt(hass, ufh).store.config.loops[2].name == "Centre"
 
 
 async def test_isolate_and_restore(hass, ufh, house, hass_ws_client):
@@ -109,12 +109,12 @@ async def test_isolate_and_restore(hass, ufh, house, hass_ws_client):
 
 async def test_map_rooms(hass, ufh, hass_ws_client):
     client = await hass_ws_client(hass)
-    room = await ask(client, 1, "setup/room_add", name="Toilet", sensor="sensor.toilet_presence_sensor_temperature")
+    room = await ask(client, 1, "setup/room_add", name="Toilet", sensor="sensor.hall_temperature")
     assert room["id"] == "toilet"
     await ask(client, 2, "setup/room_add", name="Entryway")
-    await ask(client, 3, "setup/map", n=5, rooms=["entryway", "toilet"], name="Entryway/Toilet")
+    await ask(client, 3, "setup/map", n=5, rooms=["entryway", "toilet"], name="Hall/Study")
     cfg = rt(hass, ufh).store.config
-    assert cfg.loops[5].rooms == ["entryway", "toilet"] and cfg.loops[5].name == "Entryway/Toilet"
+    assert cfg.loops[5].rooms == ["entryway", "toilet"] and cfg.loops[5].name == "Hall/Study"
     assert cfg.rooms["toilet"].order == [5] and 5 in cfg.shared
 
 

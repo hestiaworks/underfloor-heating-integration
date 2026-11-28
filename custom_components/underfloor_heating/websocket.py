@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import asdict, replace
 from datetime import date, timedelta
@@ -16,7 +17,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MIN_VERSIONS, MODULE_NAMES, SIGNAL_UPDATE
 from .history import chart_for_period, local_range
-from .model import Config, Room, Shared, default_surface, floor_minimum, shared_loops
+from .model import Config, Room, Settings, Shared, default_surface, floor_minimum, shared_loops
 from .rooms import shared_wants
 from .services import own_version, unlink
 from .store import Link
@@ -254,12 +255,35 @@ async def ws_chart(hass, connection, msg) -> None:
                                        "points": points})
 
 
+def _entity(value, what: str, optional: bool = False) -> None:
+    if value is None and optional:
+        return
+    if not isinstance(value, str) or "." not in value or value.startswith(".") or value.endswith("."):
+        raise vol.Invalid(f"{what} must be an entity id, like switch.name")
+
+
 def _validate(raw: dict) -> Config:
+    if sorted(str(k) for k in (raw.get("loops") or {})) != [str(n) for n in range(1, 7)]:
+        raise vol.Invalid("There must be exactly six loops, numbered 1 to 6")
     try:
         cfg = Config.from_dict(raw)
     except (TypeError, ValueError, KeyError) as err:
         raise vol.Invalid(f"Settings are not readable: {err}") from err
     s = cfg.settings
+    defaults = asdict(Settings())
+    for field, value in asdict(s).items():
+        default = defaults.get(field)
+        if isinstance(default, (int, float)) and not isinstance(default, bool):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise vol.Invalid(f"{field} must be a number")
+    _entity(cfg.supply, "The supply sensor")
+    _entity(cfg.ret, "The return sensor")
+    _entity(s.pump_plug, "The pump plug", optional=True)
+    for loop in cfg.loops.values():
+        _entity(loop.relay, f"{loop.name}'s relay")
+    for room in cfg.rooms.values():
+        _entity(room.floor_sensor, f"{room.name}'s floor sensor", optional=True)
+        _entity(room.sensor, f"{room.name}'s sensor", optional=True)
     if not s.guard_warn > s.mixing:
         raise vol.Invalid("The supply warning must be above the mixing valve setting")
     if not s.guard_cut > s.guard_warn:

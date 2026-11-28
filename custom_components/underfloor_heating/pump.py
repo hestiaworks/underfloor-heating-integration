@@ -13,7 +13,7 @@ def pump_wanted(valves: dict[int, str], opened_at: float | None, all_closed_at: 
     if exercise:
         return True
     states = set(valves.values())
-    if states & {"open", "opening"}:
+    if states & {"open", "opening", "unknown"}:  # an unknown valve may be open: keep circulating
         return opened_at is not None and now - opened_at >= start_s
     if "closing" in states:
         return True

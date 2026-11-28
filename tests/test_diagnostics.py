@@ -14,7 +14,7 @@ def cfg():
     c = default_config()
     loops = dict(c.loops)
     for n in (1, 2, 3, 4):
-        loops[n] = replace(loops[n], rooms=["living_room"], name=["Dining", "Sofa", "Island", "Cooker"][n - 1])
+        loops[n] = replace(loops[n], rooms=["living_room"], name=["North", "Centre", "South", "East"][n - 1])
     rooms = {"living_room": Room("living_room", "Living room", "rt", order=[2, 1, 3, 4], most_open=2)}
     return replace(c, loops=loops, rooms=rooms)
 
@@ -58,7 +58,7 @@ def test_valve_unknown_after_five_minutes():
     v = {**{n: "closed" for n in range(1, 7)}, 2: "unknown"}
     assert "valve_unknown" not in keys(run(valves=v, unknown_since={2: T - 299}))
     p = [x for x in run(valves=v, unknown_since={2: T - 360}) if x.key == "valve_unknown"][0]
-    assert p.title == "Sofa — valve state unknown for 6 min"
+    assert p.title == "Centre — valve state unknown for 6 min"
 
 
 def test_pump_power_on_warning():
@@ -71,7 +71,7 @@ def test_pump_power_on_warning():
 def test_manual_hold_info():
     st = {n: LoopState(True, T, "auto", True if n == 2 else None) for n in range(1, 7)}
     p = [x for x in run(states=st) if x.key == "manual_hold"][0]
-    assert p.severity == "info" and "Sofa" in p.title and p.action == "Set all to Auto"
+    assert p.severity == "info" and "Centre" in p.title and p.action == "Set all to Auto"
 
 
 def test_manual_loops_when_unlinked():
@@ -83,14 +83,14 @@ def test_window_pause():
     vs = {n: Verdict(False, "", "room") for n in range(1, 7)}
     vs[1] = Verdict(False, "Window open 18 min · paused until it closes", "window")
     p = [x for x in run(verdicts=vs) if x.key == "window_pause"][0]
-    assert p.title == "Dining paused · window open 18 min"
+    assert p.title == "North paused · window open 18 min"
 
 
 def test_standby_loop_after_seven_days():
     lo = {n: T - 3600 for n in range(1, 7)}
     lo[4] = T - 7 * DAY - 1
     p = [x for x in run(last_opened=lo) if x.key == "standby_loop"][0]
-    assert "Cooker" in p.title and "rotation" in p.detail
+    assert "East" in p.title and "rotation" in p.detail
 
 
 def test_calibration():
@@ -102,7 +102,7 @@ def test_calibration():
 
 def test_keys_are_known():
     assert set(PROBLEM_KEYS) == {"supply_cutoff", "supply_high", "supply_sensor", "valve_unknown", "pump_power_on",
-                                 "manual_hold", "manual_loops", "window_pause", "standby_loop", "calibration"}
+                                 "manual_hold", "manual_loops", "window_pause", "standby_loop", "calibration", "setup_override"}
 
 
 def test_pump_previous_is_not_safe():

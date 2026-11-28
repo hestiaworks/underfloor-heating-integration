@@ -13,12 +13,12 @@ def mapped() -> Config:
     loops = dict(cfg.loops)
     for n in (1, 2, 3, 4):
         loops[n] = replace(loops[n], rooms=["living_room"])
-    loops[5] = replace(loops[5], name="Entryway/Toilet/Utility", rooms=["entryway", "toilet", "utility"], flow_alone=1.3, flow_all=1.1)
+    loops[5] = replace(loops[5], name="Hall/Study/Store", rooms=["entryway", "toilet", "utility"], flow_alone=1.3, flow_all=1.1)
     loops[6] = replace(loops[6], rooms=["bathroom"])
     rooms = {
         "living_room": Room("living_room", "Living room", "rt", None, None, 27, [2, 1, 3, 4], 2),
         "entryway": Room("entryway", "Entryway", "local", None, None, 27, [5], 1),
-        "toilet": Room("toilet", "Toilet", "local", "sensor.toilet_presence_sensor_temperature", None, 27, [5], 1),
+        "toilet": Room("toilet", "Toilet", "local", "sensor.hall_temperature", None, 27, [5], 1),
         "utility": Room("utility", "Utility room", "local", None, None, 27, [5], 1),
         "bathroom": Room("bathroom", "Bathroom", "local", None, "sensor.bath_floor", 29, [6], 1),
     }
@@ -65,4 +65,4 @@ def test_unknown_keys_ignored():
     cfg = Config.from_dict(d)
     assert cfg.settings.rotate is False
     assert cfg.loops[2].flow_all is None
-    assert cfg.rooms["toilet"].sensor == "sensor.toilet_presence_sensor_temperature"
+    assert cfg.rooms["toilet"].sensor == "sensor.hall_temperature"

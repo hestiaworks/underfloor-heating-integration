@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -45,6 +46,8 @@ from .valves import ValveTrack, needs_resend, relay_means_open, relay_on, report
 
 _LOGGER = logging.getLogger(__name__)
 TICK = timedelta(seconds=60)
+OWN_REPORT_S = 15  # a relay report this soon after our own write of that state is ours
+OVERRIDE_S = 1800  # Setup gives the loops back 30 min after its last step
 UNAVAILABLE = ("unavailable", "unknown", "")
 
 
@@ -52,9 +55,10 @@ def _float(state) -> float | None:
     if state is None or state.state in UNAVAILABLE:
         return None
     try:
-        return float(state.state)
+        value = float(state.state)
     except ValueError:
         return None
+    return value if math.isfinite(value) else None
 
 
 class UfhCoordinator:
@@ -65,7 +69,7 @@ class UfhCoordinator:
         self.tracks: dict[int, ValveTrack] = {}
         self.last_resend: dict[int, float] = {}
         self.unknown_since: dict[int, float | None] = {}
-        self.demands: dict[str, Demand] = {}
+        self.demands: dict[str, Demand] = store.demands  # kept across restarts
         self.verdicts: dict[int, Verdict] = {}
         self.valves: dict[int, str] = {}
         self.controllable: dict[int, bool] = {}
@@ -73,6 +77,8 @@ class UfhCoordinator:
         self.exercise: dict[str, Any] | None = None
         self.override: dict[int, bool] | None = None  # Setup: one loop open alone
         self.override_since: float | None = None
+        self.override_until: float | None = None
+        self.recent: dict[int, list[tuple[bool, float]]] = {}  # what we wrote lately, per loop
         self.opened_at: float | None = None
         self.all_closed_at: float | None = None
         self.pump_on: bool | None = None
@@ -179,9 +185,10 @@ class UfhCoordinator:
                 self.tracks[n] = ValveTrack(None, None, None)
             self.hass.async_create_task(self.evaluate("relay back"))
             return
-        if track.sent_open is not None and is_open != track.sent_open:
+        now = self._now()
+        ours = any(o == is_open and now - t <= OWN_REPORT_S for o, t in self.recent.get(n, []))
+        if track.sent_open is not None and is_open != track.sent_open and not ours:
             # Someone else moved it: the loop becomes manual in the new state.
-            now = self._now()
             self.store.loops[n] = replace(st, open=is_open, hold=is_open, changed_at=now,
                                           mode="auto" if self.controllable.get(n) else "manual")
             self.tracks[n] = ValveTrack(is_open, now, None)
@@ -217,17 +224,19 @@ class UfhCoordinator:
         """Setup: only loop n open, every other closed, until restore()."""
         self.override = {m: m == n for m in self.store.config.loops}
         self.override_since = self._now()
+        self.override_until = self.override_since + OVERRIDE_S
         await self.evaluate("setup isolate")
 
     async def open_all(self) -> None:
         """Setup: every loop open, for the all-open rotameter readings."""
         self.override = {m: True for m in self.store.config.loops}
         self.override_since = self._now()
+        self.override_until = self.override_since + OVERRIDE_S
         await self.evaluate("setup open all")
 
     async def restore(self) -> None:
         self.override = None
-        self.override_since = None
+        self.override_since = self.override_until = None
         await self.evaluate("setup restore")
 
     async def set_all_auto(self) -> None:
@@ -242,9 +251,8 @@ class UfhCoordinator:
         if d.window_open:
             since = prev.window_since if prev is not None and prev.window_open and prev.window_since else d.at
         self.demands[d.room] = replace(d, window_since=since)
-        if d.room not in self.store.heard:
-            self.store.heard.add(d.room)
-            self.store.schedule_save()
+        self.store.heard.add(d.room)
+        self.store.schedule_save()
         await self.evaluate("room demand")
 
     async def run_exercise(self) -> None:
@@ -307,8 +315,12 @@ class UfhCoordinator:
 
         verdicts = decide(cfg, store.loops, guard, inputs, ctl)
         verdicts = self._apply_exercise(verdicts, now, guard)
+        if self.override is not None and self.override_until is not None and now >= self.override_until:
+            self.override = None
+            self.override_since = self.override_until = None
+            log_decision(hass, store, "Setup left open: loops back", "Nothing happened in Setup for 30 min")
         if self.override is not None and guard.state != "cut":
-            verdicts = {n: Verdict(self.override.get(n, False), "Setup · finding the loops", v.rule, v.surface_closed)
+            verdicts = {n: v if v.rule == "frost" else Verdict(self.override.get(n, False), "Setup · finding the loops", v.rule, v.surface_closed)
                         for n, v in verdicts.items()}
         self.verdicts = verdicts
 
@@ -321,7 +333,7 @@ class UfhCoordinator:
         self._accumulate(now, today)
         self.problems = diagnostics.evaluate(
             now, cfg, self.supply, guard, self.valves, self.unknown_since, verdicts, store.loops, ctl, rt_linked,
-            self._plug_power_on(), store.last_opened)
+            self._plug_power_on(), store.last_opened, self.override is not None)
         store.schedule_save()
         async_dispatcher_send(hass, SIGNAL_UPDATE)
 
@@ -352,16 +364,16 @@ class UfhCoordinator:
         cfg, store = self.store.config, self.store
         loop = cfg.loops[n]
         st = store.loops[n]
-        changed = v.open != st.open
-        exercising = v.reason.startswith(("Summer exercise", "Setup"))
+        # Setup and the exercise move the valve, never the loop's own state, so a
+        # hand-over, a hold or a minimum time never sees a temporary position.
+        transient = v.reason.startswith(("Summer exercise", "Setup"))
+        changed = v.open != st.open and not transient
         if changed:
-            if not exercising:
-                log_decision(self.hass, store, f"{loop.name} {'opened' if v.open else 'closed'}", v.reason, n, v.open)
-            store.loops[n] = replace(st, open=v.open, changed_at=now if not exercising else st.changed_at,
-                                     surface_closed=v.surface_closed)
+            log_decision(self.hass, store, f"{loop.name} {'opened' if v.open else 'closed'}", v.reason, n, v.open)
+            store.loops[n] = replace(st, open=v.open, changed_at=now, surface_closed=v.surface_closed)
             if v.open:
                 store.last_opened[n] = now
-        elif v.surface_closed != st.surface_closed:
+        elif not transient and v.surface_closed != st.surface_closed:
             store.loops[n] = replace(st, surface_closed=v.surface_closed)
         desired = relay_on(v.open, loop.valve_type)
         actual = self._relay(n)
@@ -386,6 +398,7 @@ class UfhCoordinator:
         loop = self.store.config.loops[n]
         self.last_resend[n] = now
         open_ = relay_means_open(on, loop.valve_type)
+        self.recent[n] = [(o, t) for o, t in self.recent.get(n, []) if now - t <= OWN_REPORT_S] + [(open_, now)]
         prev = self.tracks.get(n, ValveTrack(None, None, None))
         # Record what we send before sending, so our own state change is not "outside".
         self.tracks[n] = ValveTrack(open_, now, prev.mismatch_since if prev.sent_open == open_ else None)
@@ -407,8 +420,9 @@ class UfhCoordinator:
             else:
                 self.unknown_since[n] = None
         after = set(self.valves.values())
-        any_open = bool(after & {"open", "opening"})
-        if any_open and not (before & {"open", "opening"}):
+        running = {"open", "opening", "unknown"}  # an unknown valve may well be open: keep the water moving
+        any_open = bool(after & running)
+        if any_open and not (before & running):
             self.opened_at = now
         if not any_open:
             self.opened_at = None
@@ -420,8 +434,9 @@ class UfhCoordinator:
         plug = self.store.config.settings.pump_plug
         if not plug:
             return None
-        obj = plug.split(".", 1)[1]
-        state = self.hass.states.get(f"select.{obj}_power_on_behavior")
+        if "." not in plug:
+            return None
+        state = self.hass.states.get(f"select.{plug.split('.', 1)[1]}_power_on_behavior")
         return state.state if state is not None else None
 
     async def _pump(self, now: float) -> None:
@@ -435,8 +450,12 @@ class UfhCoordinator:
         self.pump_on = state is not None and state.state == "on"
         if state is None or state.state not in ("on", "off") or self.pump_on == want:
             return
-        await self.hass.services.async_call("switch", "turn_on" if want else "turn_off",
-                                            {"entity_id": s.pump_plug}, blocking=True)
+        try:
+            await self.hass.services.async_call("switch", "turn_on" if want else "turn_off",
+                                                {"entity_id": s.pump_plug}, blocking=True)
+        except Exception as err:  # a plug that refuses must not stop the pass
+            _LOGGER.warning("Could not switch the pump plug %s: %s", s.pump_plug, err)
+            return
         self.pump_on = want
 
     async def _floor_minimum(self, now: float, guard: Guard) -> None:

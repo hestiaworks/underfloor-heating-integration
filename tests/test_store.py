@@ -23,7 +23,7 @@ async def test_round_trip(hass):
     store.guard = Guard("cut", T - 5)
     store.links = {"ebus_boiler": Link("abc", "0.1.6")}
     store.days = {"2026-11-28": DayStats("2026-11-28", {1: 30.0, 5: 12.5}, 40.0, 3.2)}
-    store.log = [Entry(T, "Loop 1 · Dining opened", "By hand", "Underfloor", 1, True)]
+    store.log = [Entry(T, "Loop 1 · North opened", "By hand", "Underfloor", 1, True)]
     store.setup = {"step": 3, "actuator_s": 190}
     store.last_opened = {1: T - 100}
     store.exercise_last = T - 86400
@@ -56,7 +56,7 @@ async def test_logbook_entry_written(hass):
     seen = []
     hass.bus.async_listen("logbook_entry", lambda e: seen.append(e.data))
     store = UfhStore(hass)
-    log_decision(hass, store, "Loop 2 · Sofa closed", "By hand, on this page", loop=2, open_=False, now=T)
+    log_decision(hass, store, "Loop 2 · Centre closed", "By hand, on this page", loop=2, open_=False, now=T)
     await hass.async_block_till_done()
-    assert store.log[-1] == Entry(T, "Loop 2 · Sofa closed", "By hand, on this page", "Underfloor", 2, False)
-    assert seen and seen[0]["name"] == "Underfloor heating" and "Sofa closed" in seen[0]["message"]
+    assert store.log[-1] == Entry(T, "Loop 2 · Centre closed", "By hand, on this page", "Underfloor", 2, False)
+    assert seen and seen[0]["name"] == "Underfloor heating" and "Centre closed" in seen[0]["message"]

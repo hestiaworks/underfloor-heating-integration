@@ -9,7 +9,7 @@ from .decide import Guard, LoopState, Verdict
 from .model import Config
 
 PROBLEM_KEYS = ("supply_cutoff", "supply_high", "supply_sensor", "valve_unknown", "pump_power_on",
-                "manual_hold", "manual_loops", "window_pause", "standby_loop", "calibration")
+                "manual_hold", "manual_loops", "window_pause", "standby_loop", "calibration", "setup_override")
 _ORDER = {"critical": 0, "warning": 1, "info": 2}
 STANDBY_S = 7 * 86400
 
@@ -31,7 +31,7 @@ def _names(cfg: Config, ns: list[int]) -> str:
 def evaluate(now: float, cfg: Config, supply: float | None, guard: Guard, valves: dict[int, str],
              unknown_since: dict[int, float | None], verdicts: dict[int, Verdict], states: dict[int, LoopState],
              controllable: dict[int, bool], rt_linked: bool, plug_power_on: str | None,
-             last_opened: dict[int, float | None]) -> list[Problem]:
+             last_opened: dict[int, float | None], setup_override: bool = False) -> list[Problem]:
     s = cfg.settings
     out: list[Problem] = []
     if guard.state == "cut":
@@ -88,6 +88,10 @@ def evaluate(now: float, cfg: Config, supply: float | None, guard: Guard, valves
                                    f"It stands by in the {room.name} order. "
                                    "Turn on daily rotation if that part of the floor feels cold."))
                 break
+    if setup_override:
+        out.append(Problem("setup_override", "info", "Setup is holding the loops",
+                           "Find the loops or Calibrate flow has loops open or closed for Setup. They go back when "
+                           "Setup is left, or on their own 30 min after its last step. Frost protection still applies."))
     if s.calibrated_speed is None:
         out.append(Problem("calibration", "info", "Flow not calibrated yet",
                            "Heat figures need the rotameter readings. Run Setup → Calibrate flow."))
