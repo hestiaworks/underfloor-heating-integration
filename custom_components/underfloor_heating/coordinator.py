@@ -1,0 +1,481 @@
+"""Runs the manifold: reads the house, decides every loop, writes the relays.
+
+It reacts at once to the relays, the manifold sensors, the pump plug and room
+demands, and runs a 60 s tick for timers, renewals and the daily numbers.
+Every write goes through `switch.turn_on/turn_off` on the configured relay.
+
+The first start moves nothing: each loop starts manual, in the state its relay
+reports. A relay changed from outside the module makes that loop manual, in
+the new state; nothing writes it back.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+from . import diagnostics, rooms as room_logic
+from .const import (
+    FLOOR_LABEL,
+    FLOOR_SOURCE,
+    GUARD_RECOVER_S,
+    MISMATCH_S,
+    RENEW_S,
+    REQUEST_TTL,
+    SIGNAL_UPDATE,
+)
+from .decide import Demand, Guard, Inputs, LoopState, Verdict, controllable, decide, next_guard
+from .decisions import log_decision
+from .heat import heat_kw, loop_flow, shares
+from .model import floor_minimum
+from .pump import pump_wanted
+from .stats import DayStats, accumulate
+from .store import UfhStore
+from .valves import ValveTrack, needs_resend, relay_means_open, relay_on, reported
+
+_LOGGER = logging.getLogger(__name__)
+TICK = timedelta(seconds=60)
+UNAVAILABLE = ("unavailable", "unknown", "")
+
+
+def _float(state) -> float | None:
+    if state is None or state.state in UNAVAILABLE:
+        return None
+    try:
+        return float(state.state)
+    except ValueError:
+        return None
+
+
+class UfhCoordinator:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, store: UfhStore) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.store = store
+        self.tracks: dict[int, ValveTrack] = {}
+        self.last_resend: dict[int, float] = {}
+        self.unknown_since: dict[int, float | None] = {}
+        self.demands: dict[str, Demand] = {}
+        self.verdicts: dict[int, Verdict] = {}
+        self.valves: dict[int, str] = {}
+        self.controllable: dict[int, bool] = {}
+        self.problems: list[diagnostics.Problem] = []
+        self.exercise: dict[str, Any] | None = None
+        self.opened_at: float | None = None
+        self.all_closed_at: float | None = None
+        self.pump_on: bool | None = None
+        self.request_at: float | None = None
+        self.last_acc: float | None = None
+        self.supply: float | None = None
+        self.ret: float | None = None
+        self.heating_season = True
+        self._lock = asyncio.Lock()
+        self._unsubs: list = []
+        self._watch: list = []
+
+    # ---- life cycle -----------------------------------------------------
+
+    async def async_start(self) -> None:
+        now = self._now()
+        cfg = self.store.config
+        for n, loop in cfg.loops.items():
+            relay = self._relay(n)
+            if n not in self.store.loops:
+                # First start: adopt whatever the relay says, move nothing.
+                is_open = relay_means_open(relay, loop.valve_type) if relay is not None else True
+                self.store.loops[n] = LoopState(is_open, now, "manual", is_open if relay is not None else None)
+            st = self.store.loops[n]
+            self.tracks[n] = ValveTrack(st.open if relay is not None else None, None, None)
+        self._watch_entities()
+        self._unsubs.append(async_track_time_interval(self.hass, self._tick, TICK))
+        await self.evaluate("start")
+
+    async def async_stop(self) -> None:
+        for unsub in self._unsubs + self._watch:
+            unsub()
+        self._unsubs, self._watch = [], []
+        await self.store.async_save_now()
+
+    def _watch_entities(self) -> None:
+        for unsub in self._watch:
+            unsub()
+        cfg = self.store.config
+        relays = [loop.relay for loop in cfg.loops.values()]
+        self._watch = [async_track_state_change_event(self.hass, relays, self._relay_changed)]
+        others = [cfg.supply, cfg.ret]
+        others += [r.floor_sensor for r in cfg.rooms.values() if r.floor_sensor]
+        if cfg.settings.pump_plug:
+            others.append(cfg.settings.pump_plug)
+        self._watch.append(async_track_state_change_event(self.hass, others, self._other_changed))
+
+    def config_changed(self) -> None:
+        self._watch_entities()
+        self.hass.async_create_task(self.evaluate("settings changed"))
+
+    # ---- reading the house ----------------------------------------------
+
+    def _now(self) -> float:
+        return dt_util.utcnow().timestamp()
+
+    def _relay(self, n: int) -> bool | None:
+        state = self.hass.states.get(self.store.config.loops[n].relay)
+        if state is None or state.state not in ("on", "off"):
+            return None
+        return state.state == "on"
+
+    def _rt_climates(self) -> list:
+        reg = er.async_get(self.hass)
+        out = []
+        for entry in reg.entities.values():
+            if entry.platform == "room_thermostat" and entry.domain == "climate":
+                state = self.hass.states.get(entry.entity_id)
+                if state is not None:
+                    out.append((entry, state))
+        return out
+
+    def _season(self) -> bool:
+        if "room_thermostat" in self.store.links:
+            for _entry, state in self._rt_climates():
+                value = state.attributes.get("heating_season")
+                if isinstance(value, bool):
+                    return value
+        return self.store.config.settings.season
+
+    # ---- events -----------------------------------------------------------
+
+    @callback
+    def _relay_changed(self, event: Event) -> None:
+        entity_id = event.data["entity_id"]
+        n = next((n for n, loop in self.store.config.loops.items() if loop.relay == entity_id), None)
+        if n is None:
+            return
+        old, new = event.data.get("old_state"), event.data.get("new_state")
+        if new is None or new.state not in ("on", "off"):
+            self.hass.async_create_task(self.evaluate("relay unavailable"))
+            return
+        loop = self.store.config.loops[n]
+        is_open = relay_means_open(new.state == "on", loop.valve_type)
+        st = self.store.loops[n]
+        track = self.tracks.get(n, ValveTrack(None, None, None))
+        came_back = old is None or old.state not in ("on", "off")
+        if came_back:
+            if st.mode == "manual" and st.hold is None:
+                self.store.loops[n] = replace(st, open=is_open, hold=is_open, changed_at=self._now())
+                self.tracks[n] = ValveTrack(is_open, None, None)
+            else:
+                # Back after a Zigbee drop: send the wanted state at once if it differs.
+                self.tracks[n] = ValveTrack(None, None, None)
+            self.hass.async_create_task(self.evaluate("relay back"))
+            return
+        if track.sent_open is not None and is_open != track.sent_open:
+            # Someone else moved it: the loop becomes manual in the new state.
+            now = self._now()
+            self.store.loops[n] = replace(st, open=is_open, hold=is_open, changed_at=now,
+                                          mode="auto" if self.controllable.get(n) else "manual")
+            self.tracks[n] = ValveTrack(is_open, now, None)
+            log_decision(self.hass, self.store, f"{loop.name} {'opened' if is_open else 'closed'}",
+                         "The relay was changed outside the module; the loop is now set by hand", n, is_open)
+        self.hass.async_create_task(self.evaluate("relay changed"))
+
+    @callback
+    def _other_changed(self, event: Event) -> None:
+        self.hass.async_create_task(self.evaluate("sensor"))
+
+    async def _tick(self, _now) -> None:
+        await self.evaluate("tick")
+
+    # ---- commands -----------------------------------------------------------
+
+    async def set_loop(self, n: int, mode: str) -> None:
+        st = self.store.loops[n]
+        if mode == "auto":
+            if not self.controllable.get(n):
+                return
+            self.store.loops[n] = replace(st, mode="auto", hold=None)
+            why = "Given back to Room Thermostat"
+        else:
+            hold = mode == "open"
+            self.store.loops[n] = replace(st, hold=hold)
+            why = "Held by hand" if self.controllable.get(n) else "Set by hand on this page"
+        log_decision(self.hass, self.store, f"{self.store.config.loops[n].name} set to {mode.capitalize()}", why)
+        await self.evaluate("set loop")
+        await self.store.async_save_now()
+
+    async def set_all_auto(self) -> None:
+        for n, st in self.store.loops.items():
+            if self.controllable.get(n) and st.hold is not None:
+                self.store.loops[n] = replace(st, mode="auto", hold=None)
+        await self.evaluate("all auto")
+
+    async def set_demand(self, d: Demand) -> None:
+        prev = self.demands.get(d.room)
+        since = None
+        if d.window_open:
+            since = prev.window_since if prev is not None and prev.window_open and prev.window_since else d.at
+        self.demands[d.room] = replace(d, window_since=since)
+        if d.room not in self.store.heard:
+            self.store.heard.add(d.room)
+            self.store.schedule_save()
+        await self.evaluate("room demand")
+
+    async def run_exercise(self) -> None:
+        now = self._now()
+        order = sorted(self.store.config.loops)
+        self.exercise = {"order": order, "i": 0, "until": now + self.store.config.settings.exercise.get("minutes", 10) * 60}
+        log_decision(self.hass, self.store, "Summer exercise started", "Each loop moves in turn for 10 min")
+        await self.evaluate("exercise")
+
+    def _exercise_due(self, now: float) -> bool:
+        ex = self.store.config.settings.exercise
+        if not ex.get("enabled") or self.heating_season or self.exercise is not None:
+            return False
+        local = dt_util.as_local(dt_util.utc_from_timestamp(now))
+        if local.weekday() != ex.get("weekday", 6) or local.hour != ex.get("hour", 11):
+            return False
+        return self.store.exercise_last is None or now - self.store.exercise_last > 23 * 3600
+
+    # ---- the pass -----------------------------------------------------------
+
+    async def evaluate(self, reason: str) -> None:
+        async with self._lock:
+            try:
+                await self._evaluate()
+            except Exception:  # never let one bad pass stop the manifold
+                _LOGGER.exception("Underfloor heating evaluation failed (%s)", reason)
+
+    async def _evaluate(self) -> None:
+        hass, store = self.hass, self.store
+        cfg, s = store.config, store.config.settings
+        now = self._now()
+        today = dt_util.as_local(dt_util.utc_from_timestamp(now)).date().isoformat()
+        self.supply = _float(hass.states.get(cfg.supply))
+        self.ret = _float(hass.states.get(cfg.ret))
+
+        guard = next_guard(store.guard, self.supply, s.guard_warn, s.guard_cut, now, GUARD_RECOVER_S)
+        if guard.state != store.guard.state:
+            if guard.state == "cut":
+                log_decision(hass, store, "Every loop closed", f"Supply above {s.guard_cut:g} °C: the mixing valve is probably stuck open")
+            elif store.guard.state == "cut":
+                log_decision(hass, store, "Supply guard lifted", f"Supply under {s.guard_warn:g} °C for 10 min")
+        store.guard = guard
+
+        self.heating_season = self._season()
+        rt_linked = "room_thermostat" in store.links
+        surface = {rid: _float(hass.states.get(r.floor_sensor)) for rid, r in cfg.rooms.items() if r.floor_sensor}
+        wants, store.rooms, room_reasons = room_logic.room_wants(cfg, self.demands, store.rooms, now, today)
+        inputs = Inputs(now, self.supply, self.heating_season, rt_linked, self.demands, surface, wants, room_reasons)
+
+        # Hand-over: a loop Room Thermostat can now control is held where it is until Auto.
+        ctl = {n: controllable(n, cfg, inputs, store.heard) for n in cfg.loops}
+        for n, st in store.loops.items():
+            if ctl[n] and st.mode == "manual":
+                store.loops[n] = replace(st, mode="auto", hold=st.open)
+                log_decision(hass, store, f"{cfg.loops[n].name} can follow Room Thermostat",
+                             "Held where it is until you choose Auto")
+            elif not ctl[n] and st.mode == "auto":
+                store.loops[n] = replace(st, mode="manual", hold=st.open if st.hold is None else st.hold)
+        self.controllable = ctl
+
+        verdicts = decide(cfg, store.loops, guard, inputs, ctl)
+        verdicts = self._apply_exercise(verdicts, now, guard)
+        self.verdicts = verdicts
+
+        for n, loop in cfg.loops.items():
+            await self._apply(n, verdicts[n], now)
+
+        self._update_valves(now)
+        await self._pump(now)
+        await self._floor_minimum(now, guard)
+        self._accumulate(now, today)
+        self.problems = diagnostics.evaluate(
+            now, cfg, self.supply, guard, self.valves, self.unknown_since, verdicts, store.loops, ctl, rt_linked,
+            self._plug_power_on(), store.last_opened)
+        store.schedule_save()
+        async_dispatcher_send(hass, SIGNAL_UPDATE)
+
+    def _apply_exercise(self, verdicts: dict[int, Verdict], now: float, guard: Guard) -> dict[int, Verdict]:
+        if self.exercise is None and self._exercise_due(now):
+            order = sorted(self.store.config.loops)
+            self.exercise = {"order": order, "i": 0, "until": now + self.store.config.settings.exercise.get("minutes", 10) * 60}
+        ex = self.exercise
+        if ex is None:
+            return verdicts
+        if now >= ex["until"]:
+            ex["i"] += 1
+            ex["until"] = now + self.store.config.settings.exercise.get("minutes", 10) * 60
+            if ex["i"] >= len(ex["order"]):
+                self.exercise = None
+                self.store.exercise_last = now
+                log_decision(self.hass, self.store, "Summer exercise done", f"All {len(ex['order'])} loops moved")
+                return verdicts
+        if guard.state == "cut":
+            return verdicts
+        n = ex["order"][ex["i"]]
+        out = dict(verdicts)
+        v = verdicts[n]
+        out[n] = Verdict(not v.open, "Summer exercise · moved for 10 min", v.rule, v.surface_closed)
+        return out
+
+    async def _apply(self, n: int, v: Verdict, now: float) -> None:
+        cfg, store = self.store.config, self.store
+        loop = cfg.loops[n]
+        st = store.loops[n]
+        changed = v.open != st.open
+        exercising = self.exercise is not None and v.reason.startswith("Summer exercise")
+        if changed:
+            if not exercising and not v.reason.startswith("Summer exercise"):
+                log_decision(self.hass, store, f"{loop.name} {'opened' if v.open else 'closed'}", v.reason, n, v.open)
+            store.loops[n] = replace(st, open=v.open, changed_at=now if not exercising else st.changed_at,
+                                     surface_closed=v.surface_closed)
+            if v.open:
+                store.last_opened[n] = now
+        elif v.surface_closed != st.surface_closed:
+            store.loops[n] = replace(st, surface_closed=v.surface_closed)
+        desired = relay_on(v.open, loop.valve_type)
+        actual = self._relay(n)
+        track = self.tracks.get(n, ValveTrack(None, None, None))
+        if actual is None:
+            if changed or track.sent_open != v.open:
+                self.tracks[n] = ValveTrack(v.open, now, None)
+            return
+        if actual == desired:
+            self.tracks[n] = ValveTrack(v.open, now if changed else track.sent_at, None)
+            return
+        if changed or track.sent_open != v.open or track.sent_open is None:
+            await self._write(n, desired, now)
+            self.tracks[n] = replace(self.tracks[n], sent_open=v.open, sent_at=now)
+            return
+        mismatch = track.mismatch_since if track.mismatch_since is not None else now
+        self.tracks[n] = replace(track, mismatch_since=mismatch)
+        if needs_resend(self.tracks[n], actual, loop.valve_type, now, MISMATCH_S, self.last_resend.get(n)):
+            await self._write(n, desired, now)
+
+    async def _write(self, n: int, on: bool, now: float) -> None:
+        loop = self.store.config.loops[n]
+        self.last_resend[n] = now
+        open_ = relay_means_open(on, loop.valve_type)
+        prev = self.tracks.get(n, ValveTrack(None, None, None))
+        # Record what we send before sending, so our own state change is not "outside".
+        self.tracks[n] = ValveTrack(open_, now, prev.mismatch_since if prev.sent_open == open_ else None)
+        try:
+            await self.hass.services.async_call("switch", "turn_on" if on else "turn_off",
+                                                {"entity_id": loop.relay}, blocking=True)
+        except Exception as err:  # the relay may be gone; the next pass tries again
+            _LOGGER.warning("Could not write %s: %s", loop.relay, err)
+
+    def _update_valves(self, now: float) -> None:
+        cfg, s = self.store.config, self.store.config.settings
+        before = set(self.valves.values())
+        for n, loop in cfg.loops.items():
+            state = reported(self.tracks.get(n, ValveTrack(None, None, None)), self._relay(n), loop.valve_type,
+                             now, s.actuator_s, MISMATCH_S)
+            self.valves[n] = state
+            if state == "unknown":
+                self.unknown_since[n] = self.unknown_since.get(n) or now
+            else:
+                self.unknown_since[n] = None
+        after = set(self.valves.values())
+        any_open = bool(after & {"open", "opening"})
+        if any_open and not (before & {"open", "opening"}):
+            self.opened_at = now
+        if not any_open:
+            self.opened_at = None
+            if not after & {"closing"} and (before & {"open", "opening", "closing"} or self.all_closed_at is None):
+                if before & {"open", "opening", "closing"}:
+                    self.all_closed_at = now
+
+    def _plug_power_on(self) -> str | None:
+        plug = self.store.config.settings.pump_plug
+        if not plug:
+            return None
+        obj = plug.split(".", 1)[1]
+        state = self.hass.states.get(f"select.{obj}_power_on_behavior")
+        return state.state if state is not None else None
+
+    async def _pump(self, now: float) -> None:
+        s = self.store.config.settings
+        want = pump_wanted(self.valves, self.opened_at, self.all_closed_at, now, s.pump_start_s, s.pump_stop_s,
+                           self.exercise is not None)
+        if not s.pump_plug:
+            self.pump_on = None
+            return
+        state = self.hass.states.get(s.pump_plug)
+        self.pump_on = state is not None and state.state == "on"
+        if state is None or state.state not in ("on", "off") or self.pump_on == want:
+            return
+        await self.hass.services.async_call("switch", "turn_on" if want else "turn_off",
+                                            {"entity_id": s.pump_plug}, blocking=True)
+        self.pump_on = want
+
+    async def _floor_minimum(self, now: float, guard: Guard) -> None:
+        store = self.store
+        if "ebus_boiler" not in store.links or not self.hass.services.has_service("ebus_boiler", "request_heat"):
+            self.request_at = None
+            return
+        open_loops = [n for n, v in self.verdicts.items() if v.open]
+        want = bool(open_loops) and self.heating_season and guard.state != "cut"
+        if want:
+            if self.request_at is None or now - self.request_at >= RENEW_S - 1:
+                k = len(open_loops)
+                await self._call("request_heat", {
+                    "source": FLOOR_SOURCE, "kind": "fixed", "flow": floor_minimum(store.config.settings),
+                    "label": FLOOR_LABEL, "reason": f"{k} {'loop' if k == 1 else 'loops'} open", "ttl": REQUEST_TTL})
+                self.request_at = now
+        elif self.request_at is not None:
+            await self._call("cancel_heat", {"source": FLOOR_SOURCE})
+            self.request_at = None
+
+    async def _call(self, service: str, data: dict) -> None:
+        try:
+            await self.hass.services.async_call("ebus_boiler", service, data, blocking=True)
+        except Exception as err:
+            _LOGGER.warning("Boiler %s failed: %s", service, err)
+
+    def flows(self) -> dict[int, float]:
+        open_loops = [n for n, v in self.valves.items() if v in ("open", "opening")]
+        out = {}
+        for n in open_loops:
+            f = loop_flow(self.store.config.loops[n], len(open_loops))
+            if f is not None:
+                out[n] = f
+        return out
+
+    def heat(self) -> float | None:
+        flows = self.flows()
+        if not flows:
+            return 0.0 if not any(v in ("open", "opening") for v in self.valves.values()) else None
+        return heat_kw(flows, self.supply, self.ret)
+
+    def _accumulate(self, now: float, today: str) -> None:
+        if self.last_acc is None:
+            self.last_acc = now
+            return
+        dt = min(max(now - self.last_acc, 0), 120)
+        self.last_acc = now
+        if dt <= 0:
+            return
+        day = self.store.days.get(today) or DayStats(today)
+        open_loops = {n for n, v in self.valves.items() if v in ("open", "opening")}
+        self.store.put_day(accumulate(day, dt, open_loops, bool(self.pump_on), self.heat()))
+
+    # ---- what the page and entities read ---------------------------------
+
+    def status(self) -> str:
+        if self.store.guard.state == "cut":
+            return "Guard"
+        if not self.heating_season:
+            return "Summer"
+        return "Heating" if any(v in ("open", "opening") for v in self.valves.values()) else "Idle"
+
+    def shares(self) -> dict[int, int]:
+        return shares(self.flows())

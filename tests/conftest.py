@@ -80,7 +80,7 @@ class FakeHouse:
 
 
 @pytest.fixture
-def house(hass):
+def house(hass, socket_enabled):
     """Today's house: relays 2, 3, 4 on (closed), 1, 5, 6 off (open)."""
     return FakeHouse(hass, {1: False, 2: True, 3: True, 4: True, 5: False, 6: False})
 

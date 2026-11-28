@@ -1,0 +1,186 @@
+"""Running the manifold against the fake valve board."""
+
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from custom_components.underfloor_heating.const import DOMAIN
+from custom_components.underfloor_heating.decide import Demand
+from custom_components.underfloor_heating.model import Room
+from custom_components.underfloor_heating.store import Link
+
+R = "switch.under_floor_heating_relay_{}"
+
+
+def rt(hass, entry):
+    return hass.data[DOMAIN][entry.entry_id]
+
+
+async def setup(hass):
+    entry = MockConfigEntry(domain=DOMAIN, title="Underfloor heating", unique_id=DOMAIN, data={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def advance(hass, freezer, minutes):
+    for _ in range(int(minutes)):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+
+
+def boiler(hass, runtime):
+    calls = []
+
+    async def request(call):
+        calls.append(("request", dict(call.data)))
+
+    async def cancel(call):
+        calls.append(("cancel", dict(call.data)))
+
+    hass.services.async_register("ebus_boiler", "request_heat", request)
+    hass.services.async_register("ebus_boiler", "cancel_heat", cancel)
+    runtime.store.links["ebus_boiler"] = Link("boiler-entry", "0.1.6")
+    return calls
+
+
+async def test_first_start_moves_nothing(hass, house, ufh):
+    loops = rt(hass, ufh).store.loops
+    assert {n: (s.mode, s.hold, s.open) for n, s in loops.items()} == {
+        1: ("manual", True, True), 2: ("manual", False, False), 3: ("manual", False, False),
+        4: ("manual", False, False), 5: ("manual", True, True), 6: ("manual", True, True)}
+    assert house.calls == []
+
+
+async def test_relays_unavailable_at_start_then_written(hass, house):
+    for n in range(1, 7):
+        house.unavailable(n)
+    entry = await setup(hass)
+    c = rt(hass, entry).coordinator
+    assert set(c.valves.values()) == {"unknown"}
+    await c.set_loop(1, "closed")
+    assert house.calls == []
+    house.available(1, False)
+    await hass.async_block_till_done()
+    assert house.calls == [("turn_on", R.format(1))]
+    house.available(2, True)
+    await hass.async_block_till_done()
+    assert rt(hass, entry).store.loops[2].hold is False
+    assert len(house.calls) == 1
+
+
+async def test_manual_close_writes_relay_on(hass, house, ufh):
+    await rt(hass, ufh).coordinator.set_loop(1, "closed")
+    await hass.async_block_till_done()
+    assert house.calls == [("turn_on", R.format(1))]
+    assert house.relay(1) == "on"
+
+
+async def test_outside_change_becomes_manual(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    house.flip(2, False)
+    await hass.async_block_till_done()
+    assert runtime.store.loops[2].hold is True
+    assert any("changed outside the module" in e.why for e in runtime.store.log)
+    await advance(hass, freezer, 5)
+    assert house.calls == []
+    assert house.relay(2) == "off"
+
+
+async def test_guard_cut_closes_every_loop_and_cancels_request(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    calls = boiler(hass, runtime)
+    await runtime.coordinator.evaluate("test")
+    assert calls[-1][0] == "request"
+    house.set_supply(48.6)
+    await hass.async_block_till_done()
+    assert all(house.relay(n) == "on" for n in range(1, 7))
+    assert calls[-1][0] == "cancel"
+    house.set_supply(40)
+    await hass.async_block_till_done()
+    await advance(hass, freezer, 9)
+    assert house.relay(1) == "on"
+    await advance(hass, freezer, 2)
+    assert (house.relay(1), house.relay(5), house.relay(6), house.relay(2)) == ("off", "off", "off", "on")
+
+
+async def test_floor_minimum_requested_while_open(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    calls = boiler(hass, runtime)
+    await runtime.coordinator.evaluate("test")
+    kind, data = calls[-1]
+    assert kind == "request"
+    assert (data["source"], data["kind"], data["flow"], data["label"]) == ("underfloor_heating.floor_minimum", "fixed", 42, "Floor loops")
+    n = len(calls)
+    await advance(hass, freezer, 1)
+    assert len(calls) == n + 1 and calls[-1][0] == "request"
+    for loop in (1, 5, 6):
+        await runtime.coordinator.set_loop(loop, "closed")
+    await hass.async_block_till_done()
+    assert calls[-1] == ("cancel", {"source": "underfloor_heating.floor_minimum"})
+    calls.clear()
+    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, season=False))
+    await runtime.coordinator.set_loop(1, "open")
+    await advance(hass, freezer, 2)
+    assert not [c for c in calls if c[0] == "request"]
+
+
+async def test_minimum_times_survive_restart(hass, house, freezer):
+    entry = await setup(hass)
+    runtime = rt(hass, entry)
+    c = runtime.coordinator
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 6: replace(cfg.loops[6], rooms=["bathroom"])},
+                                   rooms={"bathroom": Room("bathroom", "Bathroom", "rt", order=[6])})
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.18.0")
+    await c.set_loop(6, "closed")
+    await advance(hass, freezer, 31)
+
+    def demand(on):
+        return Demand("bathroom", on, 20.0, 22.0, False, False, dt_util.utcnow().timestamp())
+
+    await c.set_demand(demand(True))
+    assert runtime.store.loops[6].mode == "auto" and runtime.store.loops[6].hold is False
+    await c.set_loop(6, "auto")
+    await hass.async_block_till_done()
+    assert house.relay(6) == "off"  # open
+    await advance(hass, freezer, 20)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    c = rt(hass, entry).coordinator
+    await c.set_demand(demand(False))
+    await advance(hass, freezer, 39)
+    await c.set_demand(demand(False))
+    assert house.relay(6) == "off"
+    await advance(hass, freezer, 2)
+    await c.set_demand(demand(False))
+    await hass.async_block_till_done()
+    assert house.relay(6) == "on"  # closed, 61 min after it opened
+
+
+async def test_exercise_moves_each_loop_out_of_season(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, season=False))
+    c = runtime.coordinator
+    await c.run_exercise()
+    await hass.async_block_till_done()
+    assert house.relay(1) == "on"  # loop 1 (open) closes for its 10 min
+    await advance(hass, freezer, 10)
+    assert house.relay(1) == "off" and house.relay(2) == "off"  # loop 2 (closed) opens
+    await advance(hass, freezer, 50)
+    assert [house.relay(n) for n in range(1, 7)] == ["off", "on", "on", "on", "off", "off"]
+    assert runtime.store.exercise_last is not None and c.exercise is None
+
+
+async def test_day_stats_accumulate(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    await advance(hass, freezer, 3)
+    today = dt_util.as_local(dt_util.utcnow()).date().isoformat()
+    day = runtime.store.days[today]
+    assert day.open_min.get(1, 0) >= 2 and day.open_min.get(2, 0) == 0
