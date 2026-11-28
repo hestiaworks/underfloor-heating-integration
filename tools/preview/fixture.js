@@ -47,6 +47,8 @@
   };
   const pts = [];
   for (let t = t0 + 300; t <= t1; t += 300) { const h = new Date(t * 1000).getHours(); const on = h >= 5 && h < 13; pts.push({ t, sup: on ? 37.5 + Math.sin(t / 900) : 26 + Math.sin(t / 5000), ret: on ? 31 : 25.5, pump: on }); }
+  data.isolated = 5; data.isolated_since = now - 360;
+  data.rooms = data.rooms.concat([{ id: "entryway", name: "Entryway", source: "local", sensor: null }, { id: "toilet", name: "Toilet", source: "local", sensor: "sensor.toilet_presence_sensor_temperature", temperature: 19.8 }]);
   window.PREVIEW_DATA = data;
   config.settings.calibrated_speed = 2;
   window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config, "underfloor_heating/history": history,

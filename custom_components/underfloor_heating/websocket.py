@@ -127,7 +127,9 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
         "exercise": {**ex, "last": store.exercise_last, "running": c.exercise is not None},
         "setup": {k: v for k, v in store.setup.items() if k != "hardware_from_flow"},
         "settings": asdict(s),
-        "isolated": next((n for n, o in (c.override or {}).items() if o), None),
+        "isolated": ("all" if c.override and all(c.override.values())
+                     else next((n for n, o in (c.override or {}).items() if o), None)),
+        "isolated_since": c.override_since,
     }
 
 
@@ -328,6 +330,14 @@ async def ws_isolate(hass, connection, msg) -> None:
 
 
 @websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/open_all"})
+@websocket_api.async_response
+async def ws_open_all(hass, connection, msg) -> None:
+    await _runtime(hass).coordinator.open_all()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/restore"})
 @websocket_api.async_response
 async def ws_restore(hass, connection, msg) -> None:
@@ -524,6 +534,6 @@ async def ws_unlink(hass, connection, msg) -> None:
 @callback
 def async_register(hass: HomeAssistant) -> None:
     for command in (ws_subscribe, ws_history, ws_chart, ws_settings_get, ws_settings_save, ws_loop_set, ws_all_auto,
-                    ws_isolate, ws_restore, ws_step, ws_finish, ws_measure_start, ws_measure_done, ws_room_add,
+                    ws_isolate, ws_open_all, ws_restore, ws_step, ws_finish, ws_measure_start, ws_measure_done, ws_room_add,
                     ws_map, ws_calibrate, ws_exercise, ws_pump_power_on, ws_link, ws_unlink):
         websocket_api.async_register_command(hass, command)

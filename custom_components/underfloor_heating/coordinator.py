@@ -72,6 +72,7 @@ class UfhCoordinator:
         self.problems: list[diagnostics.Problem] = []
         self.exercise: dict[str, Any] | None = None
         self.override: dict[int, bool] | None = None  # Setup: one loop open alone
+        self.override_since: float | None = None
         self.opened_at: float | None = None
         self.all_closed_at: float | None = None
         self.pump_on: bool | None = None
@@ -215,10 +216,18 @@ class UfhCoordinator:
     async def isolate(self, n: int) -> None:
         """Setup: only loop n open, every other closed, until restore()."""
         self.override = {m: m == n for m in self.store.config.loops}
+        self.override_since = self._now()
         await self.evaluate("setup isolate")
+
+    async def open_all(self) -> None:
+        """Setup: every loop open, for the all-open rotameter readings."""
+        self.override = {m: True for m in self.store.config.loops}
+        self.override_since = self._now()
+        await self.evaluate("setup open all")
 
     async def restore(self) -> None:
         self.override = None
+        self.override_since = None
         await self.evaluate("setup restore")
 
     async def set_all_auto(self) -> None:

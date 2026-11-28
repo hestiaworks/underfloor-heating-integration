@@ -158,3 +158,13 @@ async def test_panel_registered(hass, ufh):
 
     panel = hass.data[DATA_PANELS]["underfloor-heating"]
     assert panel.component_name == "underfloor-heating-page" and panel.require_admin
+
+
+async def test_open_all_for_calibration(hass, ufh, house, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "setup/open_all")
+    await hass.async_block_till_done()
+    assert [house.relay(n) for n in range(1, 7)] == ["off"] * 6
+    await ask(client, 2, "setup/restore")
+    await hass.async_block_till_done()
+    assert [house.relay(n) for n in range(1, 7)] == ["off", "on", "on", "on", "off", "off"]
