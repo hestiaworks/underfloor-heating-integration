@@ -45,3 +45,17 @@ async def test_problem_sensors_have_severity(hass, ufh):
     state = hass.states.get(entity_id(hass, ufh, "problem_calibration"))
     assert state.state == "on" and state.attributes["severity"] == "info"
     assert hass.states.get(entity_id(hass, ufh, "problem_supply_cutoff")).state == "off"
+
+
+async def test_valve_attributes_name_the_rooms(hass, ufh):
+    from dataclasses import replace
+
+    from custom_components.underfloor_heating.model import Room
+
+    runtime = hass.data[DOMAIN][ufh.entry_id]
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 1: replace(cfg.loops[1], rooms=["bath"])},
+                                   rooms={"bath": Room("bath", "Bathroom", "local", order=[1])})
+    await runtime.coordinator.evaluate("test")
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id(hass, ufh, "loop_1_valve")).attributes["room_names"] == ["Bathroom"]

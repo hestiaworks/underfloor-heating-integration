@@ -95,6 +95,7 @@ class Valve(UfhEntity, SensorEntity):
         v = c.verdicts.get(self.n)
         return {
             "name": loop.name, "rooms": list(loop.rooms),
+            "room_names": [store.config.rooms[r].name if r in store.config.rooms else r for r in loop.rooms],
             "wanted": None if v is None else ("open" if v.open else "closed"),
             "reason": None if v is None else v.reason,
             "manual": st is not None and (st.mode == "manual" or st.hold is not None),
