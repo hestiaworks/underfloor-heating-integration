@@ -1,0 +1,148 @@
+"""What the manifold is: loops, the rooms they heat, and the settings.
+
+Pure: no Home Assistant. Stored as plain JSON through `to_dict`/`from_dict`,
+which ignore unknown keys and fill missing ones, so older stores keep loading.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field, fields
+from typing import Any, Literal
+
+from .const import (
+    ACTUATOR_S,
+    ADD_AFTER_S,
+    ADD_BELOW,
+    DEFAULT_RELAYS,
+    DEFAULT_RETURN,
+    DEFAULT_SUPPLY,
+    DEFAULT_VALVE_TYPE,
+    EXERCISE,
+    FLOOR_MARGIN,
+    GUARD_CUT_MARGIN,
+    GUARD_WARN_MARGIN,
+    LOOPS,
+    MIN_CLOSED_S,
+    MIN_OPEN_S,
+    MIXING,
+    PUMP_SPEED,
+    PUMP_START_S,
+    PUMP_STOP_S,
+    SHARED_MARGIN,
+    SURFACE_MAX,
+    SURFACE_MAX_BATHROOM,
+    WINDOW_DELAY_S,
+)
+
+
+@dataclass(frozen=True)
+class Loop:
+    n: int
+    name: str
+    relay: str
+    valve_type: Literal["no", "nc"] = DEFAULT_VALVE_TYPE
+    rooms: list[str] = field(default_factory=list)
+    flow_alone: float | None = None  # l/min with only this loop open
+    flow_all: float | None = None  # l/min with all six open
+
+
+@dataclass(frozen=True)
+class Room:
+    id: str
+    name: str
+    source: Literal["rt", "local"]  # Room Thermostat's room, or one known only here
+    sensor: str | None = None  # room temperature, for rooms known only here
+    floor_sensor: str | None = None
+    surface_max: float = SURFACE_MAX
+    order: list[int] = field(default_factory=list)  # the room's loops, in opening order
+    most_open: int = 1
+
+
+@dataclass(frozen=True)
+class Shared:
+    n: int
+    roles: Literal["automatic", "chosen"] = "automatic"
+    opener: str | None = None
+    closer: str | None = None
+    margin: float = SHARED_MARGIN
+
+
+@dataclass(frozen=True)
+class Settings:
+    min_open_s: float = MIN_OPEN_S
+    min_closed_s: float = MIN_CLOSED_S
+    actuator_s: float = ACTUATOR_S
+    pump_plug: str | None = None
+    pump_start_s: float = PUMP_START_S
+    pump_stop_s: float = PUMP_STOP_S
+    pump_speed: int = PUMP_SPEED
+    calibrated_speed: int | None = None
+    mixing: float = MIXING
+    guard_warn: float = MIXING + GUARD_WARN_MARGIN
+    guard_cut: float = MIXING + GUARD_CUT_MARGIN
+    add_below: float = ADD_BELOW
+    add_after_s: float = ADD_AFTER_S
+    rotate: bool = False
+    window_delay_s: float = WINDOW_DELAY_S
+    season: bool = True  # used only while Room Thermostat is not linked
+    exercise: dict = field(default_factory=lambda: dict(EXERCISE))
+
+
+@dataclass(frozen=True)
+class Config:
+    loops: dict[int, Loop]
+    rooms: dict[str, Room] = field(default_factory=dict)
+    shared: dict[int, Shared] = field(default_factory=dict)
+    settings: Settings = field(default_factory=Settings)
+    supply: str = DEFAULT_SUPPLY
+    ret: str = DEFAULT_RETURN
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "loops": {str(n): asdict(loop) for n, loop in self.loops.items()},
+            "rooms": {k: asdict(r) for k, r in self.rooms.items()},
+            "shared": {str(n): asdict(s) for n, s in self.shared.items()},
+            "settings": asdict(self.settings),
+            "supply": self.supply,
+            "ret": self.ret,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> Config:
+        base = default_config()
+        loops = dict(base.loops)
+        for key, raw in (d.get("loops") or {}).items():
+            n = int(key)
+            loops[n] = _build(Loop, {"n": n, "name": f"Loop {n}", "relay": DEFAULT_RELAYS.get(n, ""), **raw})
+        rooms = {k: _build(Room, {"id": k, "name": k, "source": "local", **raw}) for k, raw in (d.get("rooms") or {}).items()}
+        shared = {int(k): _build(Shared, {"n": int(k), **raw}) for k, raw in (d.get("shared") or {}).items()}
+        return cls(
+            loops=loops, rooms=rooms, shared=shared,
+            settings=_build(Settings, d.get("settings") or {}),
+            supply=d.get("supply", base.supply), ret=d.get("ret", base.ret),
+        )
+
+
+def _build(kind, raw: dict[str, Any]):
+    known = {f.name for f in fields(kind)}
+    return kind(**{k: v for k, v in raw.items() if k in known})
+
+
+def default_config() -> Config:
+    return Config(loops={n: Loop(n, f"Loop {n}", DEFAULT_RELAYS[n]) for n in LOOPS})
+
+
+def default_surface(room_name: str) -> float:
+    return SURFACE_MAX_BATHROOM if "bath" in room_name.lower() else SURFACE_MAX
+
+
+def shared_loops(cfg: Config) -> set[int]:
+    return {n for n, loop in cfg.loops.items() if len(loop.rooms) >= 2}
+
+
+def floor_minimum(s: Settings) -> float:
+    return s.mixing + FLOOR_MARGIN
+
+
+def guard_defaults(mixing: float) -> tuple[float, float]:
+    return mixing + GUARD_WARN_MARGIN, mixing + GUARD_CUT_MARGIN
