@@ -285,6 +285,8 @@ def _validate(raw: dict) -> Config:
         _entity(room.floor_sensor, f"{room.name}'s floor sensor", optional=True)
         _entity(room.sensor, f"{room.name}'s sensor", optional=True)
         _entity(room.window_sensor, f"{room.name}'s window sensor", optional=True)
+    if not 1 <= s.floor_margin <= 10:
+        raise vol.Invalid("The margin above the mixing valve must be 1–10 °C")
     if not s.guard_warn > s.mixing:
         raise vol.Invalid("The supply warning must be above the mixing valve setting")
     if not s.guard_cut > s.guard_warn:

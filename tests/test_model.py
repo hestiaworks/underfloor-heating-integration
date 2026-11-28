@@ -66,3 +66,10 @@ def test_unknown_keys_ignored():
     assert cfg.settings.rotate is False
     assert cfg.loops[2].flow_all is None
     assert cfg.rooms["toilet"].sensor == "sensor.hall_temperature"
+
+
+def test_floor_margin_is_a_setting():
+    cfg = default_config()
+    assert cfg.settings.floor_margin == 4
+    s = replace(cfg.settings, mixing=30, floor_margin=2.5)
+    assert floor_minimum(s) == 32.5

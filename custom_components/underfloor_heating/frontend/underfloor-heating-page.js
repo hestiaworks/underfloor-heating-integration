@@ -306,6 +306,12 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .day.takeover{box-shadow:-1px 0 0 0 var(--accent-ink)}
 .empty{padding:20px 16px;color:var(--muted)}
 @container page (max-width:760px){.bc-xax span.alt{display:none}.row.ref > .grow{flex:1 1 0}}
+.askrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ask{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:2px;background:var(--wash);color:var(--accent-ink);font:600 13px/1 Barlow,sans-serif}
+.ask.none{background:var(--raised);color:var(--muted)}
+.loops .lt{width:28px;height:28px;display:flex;align-items:center;justify-content:center;border:0;border-radius:2px;font:500 12px/1 'Roboto Mono',monospace;background:var(--raised);color:var(--muted);cursor:pointer}
+.loops .lt.open{background:var(--c-return);color:#0E1012}
+.loops .info-wrap{margin-left:0}
 .hatched{background-image:repeating-linear-gradient(45deg,transparent 0 3px,rgba(255,255,255,.18) 3px 5px)}
 .pbar{gap:10px}
 .pgroup{position:relative;display:inline-flex;gap:4px;align-items:center;min-width:0}
@@ -506,6 +512,9 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .vrow .inp{max-width:320px}
 .progress{height:4px;background:var(--raised)}
 .mono.left{text-align:left}
+.slider{display:flex;align-items:center;gap:12px;max-width:320px}
+.slider input{flex:1;accent-color:var(--accent)}
+.slider b{font:600 14px/1 Barlow,sans-serif;min-width:56px}
 .vcell{display:inline-flex;align-items:center;gap:8px;min-width:0}
 .vic2{width:18px;height:18px;flex:none;overflow:visible}
 .badge{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:18px;padding:0 4px;border:1px solid var(--line);border-radius:2px;font:600 10px/1 'Roboto Mono',monospace;color:var(--muted);letter-spacing:.04em}
@@ -1051,7 +1060,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const fmWhy = !d.season ? "Out of the heating season: no floor minimum is sent." : fm.sent ? "" : "No loop is open right now.";
     sections.push(`<div class="split"><section><div class="sl">From Boiler</div>${boiler}</section>
       <section><div class="sl">Floor minimum sent to the boiler</div><div class="band"><div class="row tall"><div class="grow"><div>${fm.flow} °C while any loop is open</div>
-      <div class="sub">Mixing valve ${m.mixing} °C + 4 °C margin. A mixing valve can only cool the water, never heat it. ${esc(fmWhy)}</div></div><span class="${fmPill[1]}">${fmPill[0]}</span></div></div></section></div>`);
+      <div class="sub">Mixing valve ${m.mixing} °C + ${fm.flow - m.mixing} °C margin (Settings → Manifold). A mixing valve can only cool the water, never heat it. ${esc(fmWhy)}</div></div><span class="${fmPill[1]}">${fmPill[0]}</span></div></div></section></div>`);
     return `<main>${sections.join("")}</main>`;
   }
 
@@ -1236,7 +1245,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     return `${this._head("Pump", "The pump's speed and the mixing valve are set by hand on the manifold. The module can't read them, so enter what the dials show.")}
       <section><div class="sl">Settings on the manifold</div><div class="band"><div class="row tall formrow"><div class="form2">
         <div><div class="lbl">Pump speed</div><div class="seg">${[1, 2, 3].map((n) => `<button class="${s.pump_speed === n ? "on" : ""}" data-act="speed" data-v="${n}">${n}</button>`).join("")}</div><div class="small">The switch on the pump body. Flow calibration is only valid for this speed.</div></div>
-        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">While a loop is open the boiler never sends less than this + 4 °C — a mixing valve can cool water, not heat it.</div></div></div></div></div></section>
+        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. The boiler gets this + the margin (${s.floor_margin ?? 4} °C, in Settings) while a loop is open.</div></div></div></div></div></section>
       <section><div class="sl">Timing</div><div class="band"><div class="row tall formrow"><div class="form2">
         <div><div class="lbl">Start the pump after the first valve opens</div><span class="inpu">${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, unit: "min", aria: "Start delay" })}<button class="btn sm" data-act="measure" ${measuring ? "disabled" : ""}>Measure</button></span><div class="small">Valve actuators take 2–4 min to open. Starting earlier pushes against shut valves.${measured ? ` Last measured: ${dur(measured)}.` : ""}</div></div>
         <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, unit: "min", aria: "Stop delay" })}<div class="small">Lets the actuator finish closing with water still moving.</div></div></div></div>
@@ -1326,7 +1335,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const roomsText = mapped.length ? mapped.map((l) => `${fullName(l)}`).join(", ") : "Rooms";
     return `${this._head("Link other modules", "Underfloor heating works on its own. Linking lets the boiler and the rooms use what it knows. You can change this later in Settings.")}
       <section><div class="sl">Modules found</div><div class="band">
-        ${row("ebus_boiler", "Boiler", `While a floor loop is open, the boiler never sends less than ${fm.flow} °C (mixing valve ${data.manifold.mixing} + 4). The boiler page shows the manifold.`)}
+        ${row("ebus_boiler", "Boiler", `While a floor loop is open, the boiler never sends less than ${fm.flow} °C (mixing valve ${data.manifold.mixing} + ${fm.flow - data.manifold.mixing}). The boiler page shows the manifold.`)}
         ${row("room_thermostat", "Room Thermostat", `${esc(roomsText)} get the floor as a heat source once Room Thermostat sends room demands. Rooms open their loops; this module runs the pump.`)}</div></section>`;
   }
 
@@ -1339,6 +1348,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     for (const p of parts.slice(0, -1)) o = o[p] ??= {};
     const key = parts.at(-1);
     if (el.tagName === "SELECT") o[key] = el.value || null;
+    else if (el.type === "range") { o[key] = Number(el.value); this._render(); return; }
     else if (el.type === "number") {
       const n = Number(el.value);
       if (el.value === "" && el.dataset.nullable) { o[key] = null; return; }
@@ -1447,7 +1457,8 @@ class UnderfloorHeatingPage extends HTMLElement {
       ${this._entityRow("Pump plug", "The smart plug that powers the manifold pump. Without one the pump runs on its own and is shown as not controlled.", "plug", "settings.pump_plug", s.pump_plug, "plug", { clearable: true, optional: true })}
       <div class="row tall formrow"><div class="form2">
         <div><div class="lbl">Speed setting on the pump</div><div class="seg" role="group">${[1, 2, 3].map((n) => `<button class="${s.pump_speed === n ? "on" : ""}" data-act="speed" data-v="${n}">${n}</button>`).join("")}</div><div class="small">Set by hand on the pump. Flow readings are valid for this speed only.</div></div>
-        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">Read from the valve's knob. The boiler gets this + 4 °C as its lowest flow while a loop is open.</div></div>
+        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. Not the floor surface, which stays much cooler.</div></div>
+        <div><div class="lbl">Margin above the mixing valve</div><div class="slider"><input type="range" min="1" max="10" step="0.5" data-field="settings.floor_margin" value="${s.floor_margin ?? 4}" aria-label="Margin above the mixing valve"><b>+${s.floor_margin ?? 4} °C</b></div><div class="small">The boiler sends at least the mixing valve + this while a floor loop is open: ${s.mixing} + ${s.floor_margin ?? 4} = ${s.mixing + (s.floor_margin ?? 4)} °C. A mixing valve can only cool, so it needs slightly hotter water than its knob. Lower saves gas; too low and the floor gets less than the knob. 3–5 °C suits most floors.</div></div>
         <div><div class="lbl">Start the pump after the first valve opens</div>${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, unit: "min", aria: "Start delay" })}<div class="small">Valve actuators need 2–4 min to open.${data?.setup?.actuator_measured ? ` Measured on yours: ${dur(data.setup.actuator_measured)}.` : ""}</div></div>
         <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, unit: "min", aria: "Stop delay" })}</div>
       </div></div></div></section>`);

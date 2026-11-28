@@ -149,7 +149,7 @@ async def test_link_calls_other_module(hass, ufh, hass_ws_client):
     hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
     client = await hass_ws_client(hass)
     await ask(client, 1, "link", domain="ebus_boiler")
-    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.2.3"}]
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.2.4"}]
     assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
 
 
@@ -184,3 +184,14 @@ async def test_settings_save_maps_rooms_like_setup(hass, ufh, hass_ws_client):
     cfg["loops"]["1"]["rooms"] = ["nowhere"]
     err = await fails(client, 5, "settings/save", config=cfg)
     assert "nowhere" in err["message"]
+
+
+async def test_floor_margin_validated(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    cfg["settings"]["floor_margin"] = 12
+    err = await fails(client, 2, "settings/save", config=cfg)
+    assert "margin" in err["message"].lower()
+    cfg["settings"]["floor_margin"] = 3
+    saved = await ask(client, 3, "settings/save", config=cfg)
+    assert saved["settings"]["floor_margin"] == 3

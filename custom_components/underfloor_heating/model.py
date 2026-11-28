@@ -79,6 +79,7 @@ class Settings:
     pump_speed: int = PUMP_SPEED
     calibrated_speed: int | None = None
     mixing: float = MIXING
+    floor_margin: float = FLOOR_MARGIN  # the boiler gets at least mixing + this while a loop is open
     guard_warn: float = MIXING + GUARD_WARN_MARGIN
     guard_cut: float = MIXING + GUARD_CUT_MARGIN
     add_below: float = ADD_BELOW
@@ -144,7 +145,7 @@ def shared_loops(cfg: Config) -> set[int]:
 
 
 def floor_minimum(s: Settings) -> float:
-    return s.mixing + FLOOR_MARGIN
+    return s.mixing + s.floor_margin
 
 
 def guard_defaults(mixing: float) -> tuple[float, float]:
