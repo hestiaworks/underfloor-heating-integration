@@ -496,6 +496,10 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .mc-pump{position:absolute;bottom:0;height:6px;background:var(--c-return);opacity:.8}
 .loopnote{padding:12px 16px;border-top:1px solid var(--line);font:400 13px/1.5 Barlow;color:var(--muted)}
 .drow .sub{color:var(--muted);font-size:13px}
+.tlax > span{position:absolute;top:0;white-space:nowrap}
+.tlrow .num{white-space:nowrap}
+@container page (max-width:760px){.tlax span.alt{display:none}}
+.tbl td b{font-weight:600}
 .tag{display:inline-block;margin-left:8px;padding:2px 6px;border-radius:2px;background:var(--wash);color:var(--accent-ink);font:600 10px/1.3 Barlow;letter-spacing:.1em;text-transform:uppercase}
 @container page (max-width:760px){.lrow .num,.lrow .rt{display:none}.lmeta{display:block;margin-top:4px}.lrow{grid-template-columns:28px minmax(0,1fr) auto}.lrow .act{grid-column:2 / -1}}
 
@@ -1006,7 +1010,363 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   // ---- History, Settings, Setup (Tasks 13–15) -----------------------------
 
-  _historyTab() { return `<main><div class="empty">History is coming.</div></main>`; }
+  // ---- History period picker -------------------------------------------
+
+  _today() { return isoOf(new Date()); }
+
+  _period() {
+    if (!this._s.period) this._s.period = { preset: "last7", ...this._rangeOf("last7") };
+    return this._s.period;
+  }
+
+  _rangeOf(key) {
+    const t = this._today();
+    return {
+      today: { start: t, end: t },
+      yesterday: { start: addDays(t, -1), end: addDays(t, -1) },
+      last7: { start: addDays(t, -6), end: t },
+      last30: { start: addDays(t, -29), end: t },
+      month: { start: t.slice(0, 8) + "01", end: t },
+      lastmonth: { start: addMonths(t, -1), end: monthEnd(addMonths(t, -1)) },
+    }[key] || null;
+  }
+
+  _cmpRange(c, period = this._period()) {
+    const n = daysIn(period.start, period.end);
+    if (c.preset === "previous") return [addDays(period.start, -n), addDays(period.start, -1)];
+    if (c.preset === "custom") return c.start ? [c.start, c.end] : null;
+    return null;
+  }
+
+  _cmpPreset() {
+    const c = this._s.cmp.preset;
+    return c === "default" ? "previous" : c;
+  }
+
+  _openPicker(which) {
+    if (this._s.rp === which) { this._set({ rp: null, draft: null }); return; }
+    const t = this._today();
+    let draft;
+    if (which === "range") {
+      const p = this._period();
+      draft = { preset: p.preset, start: p.start, end: p.end, half: false };
+    } else {
+      const preset = this._cmpPreset();
+      const r = this._cmpRange({ ...this._s.cmp, preset });
+      draft = { preset, start: r ? r[0] : null, end: r ? r[1] : null, half: false };
+    }
+    draft.month = (draft.end || t).slice(0, 8) + "01";
+    this._set({ rp: which, draft, openInfo: null });
+  }
+
+  _pickPreset(key) {
+    const d = this._s.draft;
+    if (!d) return;
+    d.preset = key; d.half = false;
+    const r = this._s.rp === "range" ? this._rangeOf(key)
+      : (() => { const x = this._cmpRange({ preset: key, start: d.start, end: d.end }); return x ? { start: x[0], end: x[1] } : null; })();
+    if (r) { d.start = r.start; d.end = r.end; d.month = r.end.slice(0, 8) + "01"; }
+    if (key === "none") { d.start = d.end = null; }
+    this._render();
+  }
+
+  _pickDay(iso) {
+    const d = this._s.draft;
+    if (!d) return;
+    if (d.half && d.start) { d.end = maxIso(d.start, iso); d.start = minIso(d.start, iso); d.half = false; }
+    else { d.start = d.end = iso; d.half = true; }
+    d.preset = "custom";
+    this._render();
+  }
+
+  _applyPicker() {
+    const d = this._s.draft;
+    if (!d) return;
+    if (this._s.rp === "range") {
+      if (!d.start) return;
+      this._set({ rp: null, draft: null, period: { preset: d.preset, start: d.start, end: d.end } });
+    } else {
+      if (d.preset === "custom" && !d.start) return;
+      this._set({ rp: null, draft: null, cmp: { preset: d.preset, start: d.start, end: d.end } });
+    }
+  }
+
+  _stepPeriod(dir) {
+    const p = this._period(), t = this._today();
+    let start, end;
+    if (p.start.endsWith("-01") && (p.end === monthEnd(p.start) || (p.preset === "month"))) {
+      start = addMonths(p.start, dir);
+      end = minIso(monthEnd(start), t);
+    } else {
+      const n = daysIn(p.start, p.end);
+      start = addDays(p.start, dir * n);
+      end = addDays(p.end, dir * n);
+    }
+    if (start > t) return;
+    end = minIso(end, t);
+    const preset = Object.keys({ today: 1, yesterday: 1, last7: 1, last30: 1, month: 1, lastmonth: 1 })
+      .find((k) => { const r = this._rangeOf(k); return r && r.start === start && r.end === end; }) || "custom";
+    this._set({ period: { preset, start, end } });
+  }
+
+  _periodLabel(p) {
+    const names = { today: "Today", yesterday: "Yesterday" };
+    if (names[p.preset]) return names[p.preset];
+    if (p.preset === "month") return monthName(p.start);
+    return fmtRange(p.start, p.end);
+  }
+
+  _cmpLabel() {
+    const c = this._cmpPreset();
+    if (c === "custom") { const r = this._cmpRange(this._s.cmp); return r ? fmtRange(...r) : "Custom range"; }
+    return { previous: "Previous period", none: "Nothing" }[c] || "Previous period";
+  }
+
+  _pickerBar() {
+    const p = this._period(), t = this._today(), s = this._s, rp = s.rp;
+    const bar = `<div class="toolbar pbar">
+      <div class="pgroup"><button class="btn sm pnav" data-act="period-step" data-v="-1" aria-label="Previous period">‹</button>
+        <button class="dd-btn pbtn" data-act="rp-open" data-v="range" aria-haspopup="dialog" aria-expanded="${rp === "range"}">${esc(this._periodLabel(p))}</button>
+        <button class="btn sm pnav" data-act="period-step" data-v="1" aria-label="Next period" ${p.end >= t ? "disabled" : ""}>›</button>${rp === "range" ? this._pickerPanel() : ""}</div>
+      <span class="small">vs</span>
+      <div class="pgroup"><button class="dd-btn pbtn" data-act="rp-open" data-v="cmp" aria-haspopup="dialog" aria-expanded="${rp === "cmp"}">${esc(this._cmpLabel())}</button>${rp === "cmp" ? this._pickerPanel() : ""}</div></div>`;
+    return bar;
+  }
+
+  _pickerPanel() {
+    const s = this._s, d = s.draft, cmp = s.rp === "cmp", t = this._today();
+    const first = this._history?.first_day || null;
+    const p = this._period();
+    let presets;
+    if (cmp) {
+      const prev = this._cmpRange({ preset: "previous" });
+      presets = [
+        ["previous", "Previous period", `${fmtRange(...prev)} · same length`],
+        ["custom", "Custom range", "pick on the calendar"],
+        ["none", "Nothing", "this period only"],
+      ];
+    } else {
+      presets = ["today", "yesterday", "last7", "last30", "month", "lastmonth"].map((k) => {
+        const r = this._rangeOf(k);
+        const label = { today: "Today", yesterday: "Yesterday", last7: "Last 7 days", last30: "Last 30 days", month: "This month", lastmonth: "Last month" }[k];
+        return [k, label, k === "lastmonth" ? monthName(r.start) : fmtRange(r.start, r.end), false];
+      });
+      presets.push(["custom", "Custom range", "pick on the calendar"]);
+    }
+    const title = cmp ? "Compare with" : "Show";
+    const presetHtml = presets.map(([k, label, meta, dis]) =>
+      `<button class="${d.preset === k ? "on" : ""}" data-act="rp-preset" data-v="${k}" ${dis ? "disabled" : ""}><span>${esc(label)}</span><span class="meta">${esc(meta)}</span></button>`).join("");
+
+    const firstMonth = first ? first.slice(0, 8) + "01" : null;
+    const thisMonth = t.slice(0, 8) + "01";
+    const month = (m, cls, navPrev, navNext) => {
+      const offset = (dOf(m).getDay() + 6) % 7, last = monthEnd(m);
+      const cells = [];
+      for (let i = 0; i < offset; i++) cells.push(`<span class="blank"></span>`);
+      for (let iso = m; iso <= last; iso = addDays(iso, 1)) {
+        const off = iso > t || (first && iso < first);
+        let mark = "";
+        if (!off && d.start && iso >= d.start && iso <= d.end) mark = iso === d.start || iso === d.end ? "end" : "in";
+        cells.push(`<button class="${mark}${iso === t ? " today" : ""}" data-act="rp-day" data-v="${iso}" aria-label="${esc(dayMon(iso))}" ${off ? "disabled" : ""}>${dOf(iso).getDate()}</button>`);
+      }
+      const back = `<button data-act="rp-month" data-v="-1" aria-label="Earlier month" ${!navPrev ? "disabled" : ""}>‹</button>`;
+      const fwd = `<button data-act="rp-month" data-v="1" aria-label="Later month" ${!navNext ? "disabled" : ""}>›</button>`;
+      return `<div class="rmonth${cls}"><div class="rmh">${back}<span>${esc(monthName(m, true))}</span>${fwd}</div><div class="rgrid">${
+        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((w) => `<span class="dow">${w}</span>`).join("")}${cells.join("")}</div></div>`;
+    };
+    // Two months, ending at the one in view; on a phone only the later one shows.
+    const later = minIso(d.month, thisMonth), earlier = addMonths(later, -1);
+    const canBack = (m) => !firstMonth || addMonths(m, -1) >= firstMonth;
+    const months = month(earlier, " first", canBack(earlier), false) + month(later, " second", canBack(later) || canBack(earlier), later < thisMonth);
+
+    let sel;
+    if (!d.start) sel = cmp ? "No comparison" : "Tap a day";
+    else if (d.half) sel = `${dayMon(d.start)} · tap another day for a range`;
+    else {
+      const n = daysIn(d.start, d.end);
+      sel = `${fmtRange(d.start, d.end)} · ${n} ${n === 1 ? "day" : "days"}`;
+    }
+    if (cmp && d.preset === "none") sel = "No comparison";
+    return `<div class="dd-scrim" data-act="rp-close"></div><div class="rpanel${cmp ? " cmp" : ""}" role="dialog" aria-label="${title}">
+      <div class="rpresets"><div class="rptitle">${title}</div>${presetHtml}</div>
+      <div class="rcals"><div class="rmonths">${months}</div>
+        <div class="rfoot"><span class="small">${esc(sel)}</span><button class="btn sm quiet" data-act="rp-close">Cancel</button><button class="btn sm primary" data-act="rp-apply">Apply</button></div></div></div>`;
+  }
+
+  // ---- History -----------------------------------------------------------
+
+  async _loadHistory() {
+    const p = this._period();
+    const msg = { type: "underfloor_heating/history", start: p.start, end: p.end };
+    const c = this._s.cmp;
+    if (c.preset === "custom") {
+      const r = this._cmpRange(c);
+      if (r) Object.assign(msg, { compare: "custom", compare_start: r[0], compare_end: r[1] });
+    } else msg.compare = c.preset === "default" ? "previous" : c.preset;
+    try {
+      this._history = await this._hass.callWS(msg);
+    } catch (err) {
+      this._error = err.message || String(err);
+    }
+    this._render();
+  }
+
+  async _loadChart() {
+    const p = this._period();
+    const want = p.start + "/" + p.end;
+    this._chartFor = want;
+    try {
+      const res = await this._hass.callWS({ type: "underfloor_heating/chart", start: p.start, end: p.end });
+      if (this._chartFor === want) this._hchart = res; // a slower answer for an older period is dropped
+    } catch (err) {
+      if (this._chartFor === want) this._hchart = { error: err.message || String(err) };
+    }
+    this._render();
+  }
+
+  _axis(t0, t1) {
+    const span = t1 - t0, days = span / 86400;
+    const marks = [];
+    if (days <= 1.05) {
+      for (let h = 0; h <= 24; h += 6) marks.push([t0 + h * 3600, h === 24 ? "24:00" : String(h).padStart(2, "0") + ":00"]);
+    } else {
+      const every = days <= 10 ? 1 : days <= 20 ? 2 : days <= 45 ? 5 : 7;
+      const d = new Date(t0 * 1000); d.setHours(0, 0, 0, 0);
+      for (let k = 0; d.getTime() / 1000 <= t1; d.setDate(d.getDate() + 1), k++) {
+        if (k % every) continue;
+        marks.push([d.getTime() / 1000, d.toLocaleDateString([], { weekday: "short", day: "numeric" })]);
+      }
+    }
+    return marks.filter(([t]) => t >= t0 && t <= t1)
+      .map(([t, label], i) => { const p = ((t - t0) / span) * 100; return `<span${i % 2 ? ' class="alt"' : ""} style="left:${p.toFixed(2)}%;transform:${p < 2 ? "none" : p > 98 ? "translateX(-100%)" : "translateX(-50%)"}">${label}</span>`; }).join("");
+  }
+
+  _timeline(h) {
+    const cfg = this._settings;
+    if (!cfg) return "";
+    const t0 = h.start_t, t1 = h.end_t, span = t1 - t0 || 1;
+    const loops = Object.values(cfg.loops).sort((a, b) => a.n - b.n);
+    const row = (l) => {
+      const spans = h.timeline[String(l.n)] || [];
+      const hours = spans.reduce((a, [s, e]) => a + (e - s), 0) / 3600;
+      return `<div class="tlrow"><div class="small">${esc(fullName(l))}</div><div class="tlstrip">${spans.map(([s, e]) =>
+        `<span style="left:${(((s - t0) / span) * 100).toFixed(2)}%;width:${Math.max(((e - s) / span) * 100, 0.3).toFixed(2)}%" title="${esc(hhmm(s))}–${esc(hhmm(e))}"></span>`).join("")}</div><div class="num">${hours.toFixed(1)} h</div></div>`;
+    };
+    const rooms = Object.values(cfg.rooms || {}).filter((r) => r.order.length > 1);
+    const inGroup = new Set(rooms.flatMap((r) => r.order));
+    const parts = rooms.map((r) => `<div class="tlhead">${esc(r.name)} · up to ${r.most_open} at once</div>${r.order.map((n) => row(cfg.loops[String(n)])).join("")}`);
+    const rest = loops.filter((l) => !inGroup.has(l.n));
+    if (rest.length) parts.push(`${rooms.length ? `<div class="tlhead">Shared and single loops</div>` : ""}${rest.map(row).join("")}`);
+    return `<div class="tl">${parts.join("")}<div class="tlax" style="position:relative;height:14px;display:block">${this._axis(t0, t1)}</div></div>
+      <div class="legend"><span><i class="sw box" style="background:var(--c-return)"></i>Open</span><span><i class="sw box" style="background:var(--raised)"></i>Closed</span></div>`;
+  }
+
+  _mchart(hc) {
+    const key = "mani";
+    const maxSpan = Math.max(hc.step, Math.round((hc.end - hc.start) / 60 / hc.step) * hc.step);
+    const minSpan = Math.min(Math.max(30, 30 * hc.step), maxSpan);
+    const view = this._views[key] || { span: maxSpan, off: 0 };
+    const span = Math.min(Math.max(view.span, minSpan), maxSpan);
+    const t1 = hc.end - view.off * 60, t0 = t1 - span * 60;
+    const pts = hc.points.filter((p) => p.t >= t0 && p.t <= t1 + hc.step * 60);
+    const nav = `<div class="seg zoom" role="group" aria-label="Move and zoom the chart">
+      <button data-act="chart-nav" data-v="back:${key}" aria-label="Earlier" ${view.off >= maxSpan - span - 0.5 ? "disabled" : ""}>‹</button>
+      <button data-act="chart-nav" data-v="out:${key}" aria-label="Zoom out" ${span >= maxSpan ? "disabled" : ""}>−</button>
+      <button data-act="chart-nav" data-v="in:${key}" aria-label="Zoom in" ${span <= minSpan ? "disabled" : ""}>+</button>
+      <button data-act="chart-nav" data-v="fwd:${key}" aria-label="Later" ${view.off <= 0.5 ? "disabled" : ""}>›</button></div>`;
+    const note = hc.step > 1 ? `One point every ${hc.step} min. Zoom in for the shape.` : "Supply after the mixing valve, and the common return.";
+    const top = `<div class="bc-top"><span class="small">${note}</span><div class="bc-ctl">${nav}</div></div>`;
+    if (!pts.length) return `<div class="bc">${top}<div class="empty">No readings recorded for this period. Home Assistant keeps raw readings for its recorder's retention, about 10–30 days.</div></div>`;
+    let lo = 99, hi = 0;
+    for (const p of pts) for (const v of [p.sup, p.ret]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    lo = Math.floor((lo - 1) / 5) * 5; hi = Math.ceil((hi + 1) / 5) * 5;
+    const H = 160, X = (t) => ((t - t0) / (span * 60)) * 1000, Y = (v) => H - ((v - lo) / (hi - lo || 1)) * H;
+    const line = (k) => { let d = "", pen = false; for (const p of pts) { if (p[k] == null) { pen = false; continue; } d += (pen ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p[k]).toFixed(1) + " "; pen = true; } return d.trim(); };
+    const ticks = []; for (let v = lo; v <= hi; v += 5) ticks.push(v);
+    const hidden = this._s.hidden;
+    const pump = [];
+    let ps = null;
+    for (const p of pts.concat([{ t: t1 + 1, pump: false }])) {
+      if (p.pump && ps == null) ps = p.t - hc.step * 60;
+      if (!p.pump && ps != null) { pump.push(`<span class="mc-pump" style="left:${Math.max(0, X(ps) / 10).toFixed(2)}%;width:${Math.max(0.3, (X(p.t) - X(ps)) / 10).toFixed(2)}%"></span>`); ps = null; }
+    }
+    const chip = (k, label, sw) => `<button class="lg${hidden.has(k) ? " off" : ""}" aria-pressed="${!hidden.has(k)}" data-act="series" data-v="${k}">${sw}${label}</button>`;
+    const pumpOn = this._data?.pump?.plug;
+    return `<div class="bc">${top}
+      <div class="bc-stack" data-chart="${key}" data-full="${maxSpan}" data-max="${maxSpan}" data-min="${minSpan}">
+        <div class="bc-pt">Manifold · °C</div>
+        <div class="bc-p" style="height:${H}px">
+          ${ticks.map((v) => `<div class="ylab" style="top:${((Y(v) / H) * 100).toFixed(2)}%">${v}°</div>`).join("")}
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">
+            ${ticks.map((v) => `<line x1="0" x2="1000" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+            <path d="${line("ret")}" fill="none" stroke-opacity="${hidden.has("ret") ? 0 : 1}" stroke="var(--c-return)" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>
+            <path d="${line("sup")}" fill="none" stroke-opacity="${hidden.has("sup") ? 0 : 1}" stroke="var(--c-flow)" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>
+          </svg>${pumpOn && !hidden.has("pump") ? pump.join("") : ""}
+        </div>
+        <div class="bc-xax">${this._axis(t0, t1)}</div>
+      </div>
+      <div class="legend"><span class="small lg-hint">Show:</span>${chip("sup", "Supply", '<i class="sw" style="background:var(--c-flow)"></i>')}${chip("ret", "Return", '<i class="sw" style="background:var(--c-return)"></i>')}${
+        pumpOn ? chip("pump", "Manifold pump on", '<i class="sw box" style="background:var(--c-return)"></i>') : ""}
+        <span class="charthint">${view.off || view.span !== maxSpan ? `<button class="btn sm quiet" data-act="chart-reset" data-v="${key}">Show whole period</button>` : "‹ › to move, − + to zoom · or drag the chart"}</span></div></div>`;
+  }
+
+  _bars(days, value, base, unit, top0) {
+    if (!days.length) return `<div class="empty">No days recorded in this range yet.</div>`;
+    const vals = days.map(value);
+    const max = Math.max(top0, base || 0, ...vals.map((v) => v || 0));
+    const top = Math.ceil(max / 5) * 5 || 5;
+    return `<div class="daysscroll" style="--n:${days.length}"><div class="chart"><div class="bars">${[top, top / 2, 0].map((v) => `<div class="ylab" style="top:${100 - (v / top) * 100}%">${v}</div>`).join("")}${days.map((d, i) => {
+      const v = vals[i];
+      return `<div class="day">${base != null ? `<div class="stack" style="height:${(base / top) * 100}%" title="Comparison: ${f1(base)} ${unit} a day"><div style="flex:1;background:var(--c-base)"></div></div>` : ""}
+        <div class="stack" style="height:${((v || 0) / top) * 100}%" title="${v == null ? "—" : f1(v)} ${unit}"><div style="flex:1;background:var(--c-return)"></div></div></div>`;
+    }).join("")}</div><div class="days">${days.map((d) => `<div>${dOf(d.date).toLocaleDateString([], { weekday: "short", day: "numeric" })}</div>`).join("")}</div></div></div>`;
+  }
+
+  _historyTab() {
+    const h = this._history;
+    const toolbar = this._pickerBar();
+    if (!h) return `<main>${toolbar}<div class="empty">Loading history…</div></main>`;
+    const cfg = this._settings;
+    const br = h.base_range, k = h.kpis, b = h.base_kpis;
+    const period = fmtRange(h.range[0], h.range[1]);
+    const cmpNote = br ? `Compared with ${fmtRange(br[0], br[1])}${h.compare === "previous" ? ", the same number of days just before" : ""}, averaged per day.` : "No comparison: the numbers below are this period only.";
+    const sections = [];
+    sections.push(`<div class="small cmpnote">${esc(cmpNote)}</div>`);
+    sections.push(`<section><div class="sl">When each loop was open · ${esc(period)}</div><div class="band">${this._timeline(h)}</div></section>`);
+    const hc = this._hchart;
+    const chart = !hc ? `<div class="empty">Loading the chart…</div>` : hc.error ? `<div class="empty">The chart could not be loaded: ${esc(hc.error)}</div>` : this._mchart(hc);
+    sections.push(`<section><div class="sl">Manifold temperatures · ${esc(period)}</div><div class="band">${chart}</div></section>`);
+
+    const kwhBars = this._bars(h.days, (d) => d.kwh, b?.kwh_per_day ?? null, "kWh", 5);
+    const was = (v, w, unit) => (w == null ? "" : ` · was ${f1(w)} ${unit}`);
+    const heat = `<section><div class="sl">Heat into the floor <span class="est">≈ estimate · kWh per day${k.kwh_per_day != null ? " · " + f1(k.kwh_per_day) + " a day" + was(k.kwh_per_day, b?.kwh_per_day, "") : ""}</span></div><div class="band">${
+      cfg?.settings?.calibrated_speed == null ? `<div class="empty">Calibrate flow in Setup to estimate the heat. Rotameter readings give each loop's flow.</div>` : kwhBars}${
+      b ? `<div class="legend"><span><i class="sw box" style="background:var(--c-return)"></i>This period</span><span><i class="sw box" style="background:var(--c-base)"></i>Comparison, per day</span></div>` : ""}</div></section>`;
+    const pumpHours = this._data?.pump?.plug
+      ? `<section><div class="sl">Manifold pump · hours per day <span class="est">${f1(k.pump_hours)} h a day${was(k.pump_hours, b?.pump_hours, "h")}</span></div><div class="band">${this._bars(h.days, (d) => d.pump_min / 60, b?.pump_hours ?? null, "h", 4)}<div class="small note">Runs only while a loop is open.</div></div></section>` : "";
+    sections.push(pumpHours ? `<div class="split">${heat}${pumpHours}</div>` : heat);
+
+    if (cfg) {
+      const loops = Object.values(cfg.loops).sort((a, b2) => a.n - b2.n);
+      const perDay = h.days.length <= 14;
+      const head = `<tr><th>Loop</th>${perDay ? h.days.map((d) => `<th>${dOf(d.date).toLocaleDateString([], { weekday: "short" })}</th>`).join("") : ""}<th>Total</th><th>${perDay ? "" : "A day"}</th></tr>`;
+      const rows = loops.map((l) => {
+        const hrs = h.days.map((d) => (d.open_min[String(l.n)] || 0) / 60);
+        const total = hrs.reduce((a, x) => a + x, 0);
+        return `<tr><td>${esc(fullName(l))}</td>${perDay ? hrs.map((x) => `<td>${x.toFixed(1)}</td>`).join("") : ""}<td><b>${total.toFixed(0)} h</b></td><td>${perDay ? "" : (total / (h.days.length || 1)).toFixed(1) + " h"}</td></tr>`;
+      }).join("");
+      sections.push(`<section><div class="sl">Open hours per loop · ${esc(period)}</div><div class="band scroll"><table class="tbl">${head}${rows}</table></div></section>`);
+    }
+
+    const log = [...h.log].reverse();
+    const logRows = log.length ? log.slice(0, this._s.allLog ? log.length : 8).map((e) =>
+      `<div class="row log"><span class="time">${h.range[0] === h.range[1] ? hhmm(e.t) : new Date(e.t * 1000).toLocaleDateString([], { weekday: "short", day: "numeric" }) + " " + hhmm(e.t)}</span><div class="grow"><div>${esc(e.what)}</div><div class="sub">${esc(e.why)}</div></div></div>`).join("")
+      : `<div class="row"><div class="grow small">Nothing moved in this range.</div></div>`;
+    const more = log.length > 8 ? `<div class="row"><div class="grow small">${this._s.allLog ? log.length : 8} of ${log.length} entries</div><button class="btn sm quiet" data-act="all-log">${this._s.allLog ? "Show fewer" : "Show all"}</button></div>` : "";
+    sections.push(`<section><div class="sl">Why loops moved · ${esc(period)} <span class="est">— also in the Home Assistant logbook</span></div><div class="band">${logRows}${more}</div></section>`);
+    return `<main>${toolbar}${sections.join("")}</main>`;
+  }
+
 
   _settingsTab() { return `<main><div class="empty">Settings are coming.</div></main>`; }
 

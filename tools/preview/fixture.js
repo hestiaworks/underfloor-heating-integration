@@ -32,8 +32,25 @@
     settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, calibrated_speed: null, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_delay_s: 900, season: true, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
     supply: "sensor.under_floor_heating_temperature_supply", ret: "sensor.under_floor_heating_temperature_return",
   };
+  // A week of history: loops 1 and 6 open most days, the pump with them.
+  const iso = (dAgo) => { const d = new Date(Date.now() - dAgo * 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  const t0 = midnight.getTime() / 1000 - 6 * 86400, t1 = now;
+  const days = [6, 5, 4, 3, 2, 1, 0].map((a, i) => ({ date: iso(a), open_min: { 1: 600 + i * 20, 2: 120, 5: 700, 6: 1300 }, pump_min: 700, kwh: 14 + (i % 3) * 3 }));
+  const spans = (n) => { const out = []; for (let d = 0; d < 7; d++) { const base = t0 + d * 86400; if (n === 6) out.push([base, base + 86400 - 3600]); else if (n !== 3 && n !== 4) out.push([base + 5 * 3600, base + (n === 2 ? 7 : 13) * 3600]); } return out.filter(([s]) => s < t1).map(([s, e]) => [s, Math.min(e, t1)]); };
+  const history = {
+    range: [iso(6), iso(0)], compare: "previous", base_range: [iso(13), iso(7)], days,
+    kpis: { kwh_per_day: 17, pump_hours: 11.7, open_hours: {} }, base_kpis: { kwh_per_day: 15, pump_hours: 10.2, open_hours: {} },
+    log: [{ t: now - 7200, what: "Loop 1 · Dining opened", why: "Set by hand on this page", source: "Underfloor", loop: 1, open: true },
+          { t: now - 3600, what: "Loop 2 · Sofa closed", why: "Set by hand on this page", source: "Underfloor", loop: 2, open: false }],
+    timeline: Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [String(n), spans(n)])), start_t: t0, end_t: t1, first_day: iso(20),
+  };
+  const pts = [];
+  for (let t = t0 + 300; t <= t1; t += 300) { const h = new Date(t * 1000).getHours(); const on = h >= 5 && h < 13; pts.push({ t, sup: on ? 37.5 + Math.sin(t / 900) : 26 + Math.sin(t / 5000), ret: on ? 31 : 25.5, pump: on }); }
   window.PREVIEW_DATA = data;
-  window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config };
+  config.settings.calibrated_speed = 2;
+  window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config, "underfloor_heating/history": history,
+    "underfloor_heating/chart": { start: t0, end: t1, step: 5, points: pts } };
   window.PREVIEW_HASS = {
     connection: { subscribeMessage: async (cb) => { window.__push = (patch) => cb({ ...data, ...(patch || {}) }); setTimeout(() => cb(data), 0); return () => {}; } },
     callWS: async (msg) => window.PREVIEW_ANSWERS?.[msg.type] ?? {},
