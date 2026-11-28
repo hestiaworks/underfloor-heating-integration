@@ -1163,8 +1163,11 @@ class UnderfloorHeatingPage extends HTMLElement {
     }
     this._s.setup = n;
     if (n === 3) {
+      // Nothing moves until the owner presses Start: the valves and the pump are real.
       const first = this._firstMissing();
-      await this._calibrateAt(first === 8 && this._s.guide ? 0 : first);  // from Settings with every reading in: calibrate again
+      this._s.cal = first === 8 && this._s.guide ? 0 : first;  // from Settings with every reading in: calibrate again
+      this._s.calStarted = false;
+      this._s.runSaved = false;
     }
     this._render();
   }
@@ -1212,7 +1215,8 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "room-new") this._set({ newRoom: true });
     else if (act === "measure") this._ws({ type: "underfloor_heating/setup/measure_start" }).then(() => this._set({ measuring: Date.now() / 1000 }));
     else if (act === "measure-done") this._ws({ type: "underfloor_heating/setup/measure_done" }).then(async (r) => { this._s.measuring = null; if (r) await this._loadSettings(); this._render(); });
-    else if (act === "cal-loop") { this._s.calLoop = Number(v); this._calibrateAt(this._s.cal || 0); }
+    else if (act === "cal-loop") { this._s.calLoop = Number(v); if (this._s.calStarted) this._calibrateAt(this._s.cal || 0); else this._render(); }
+    else if (act === "cal-start") { this._s.calStarted = true; this._calibrateAt(this._s.cal || 0); }
     else if (act === "cal-save") {
       if (el?.classList.contains("off")) return;
       const input = this._root.querySelector("#lpm");
@@ -1334,6 +1338,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const s = this._settings.settings;
     const cl = this._calLoop();
     const done = i >= 8;
+    const started = done || this._s.calStarted;
     const { part, speed } = this._calSpot(Math.min(i, 7));
     const mv = this._moving(data);
     const set = part === "one" ? data.isolated === cl : data.isolated === "all";
@@ -1342,29 +1347,37 @@ class UnderfloorHeatingPage extends HTMLElement {
     const pumpDo = speed === 0
       ? (plug ? "The module has switched the pump plug off." : "Switch the pump off — its switch, or pull the plug.")
       : `Set the switch on the pump body to ${speed}.${plug && i % 4 === 0 ? " The pump plug is on." : ""}`;
-    const instruction = done ? "All 8 readings saved. Which speed should the pump run on?"
+    const instruction = !started ? `Ready when you are. Nothing has moved yet.`
+      : done ? "All 8 readings saved. Which speed should the pump run on?"
       : wait ? (part === "all" ? "Opening all six loops…" : `Opening loop ${cl}, closing the rest…`)
         : `${pumpDo} Then read rotameter ${cl}.`;
-    const detail = done ? "Leave the switch on the pump body there. Change it any time in Settings → Manifold: every speed is measured, so the estimates follow."
+    const detail = !started ? (part === "one"
+        ? `Start opens loop ${cl} and closes the other five — about ${Math.round(mv.act / 60)} min. After the ${4 - (i % 4)} reading${4 - (i % 4) === 1 ? "" : "s"} with only loop ${cl}, all six open. Every loop goes back to how it was when you finish or leave.`
+        : `Start opens all six loops — about ${Math.round(mv.act / 60)} min. Every loop goes back to how it was when you finish or leave.`)
+      : done ? "Leave the switch on the pump body there. Change it any time in Settings → Manifold: every speed is measured, so the estimates follow."
       : wait ? `Valves moving · about ${mv.left} min left. Meanwhile: ${pumpDo.charAt(0).toLowerCase()}${pumpDo.slice(1)}`
         : speed === 0 ? "Wait until the float stops falling, then read its top edge. It may read zero."
           : "Read the top edge of the float — it settles a few seconds after the switch.";
     const title = done ? "All readings in" : part === "all" ? "Part 2 · all six loops open" : `Part 1 · only loop ${cl} open`;
     const picker = i === 0 ? `<div class="row tall wrapsm"><div class="grow"><div>Rotameter to read</div><div class="sub">Any loop works: the flows are close. Pick the tube that's easiest to see.</div></div>
       <span class="seg" role="group" aria-label="Rotameter to read">${loops.map((l) => `<button class="${l.n === cl ? "on" : ""}" data-act="cal-loop" data-v="${l.n}">${l.n}</button>`).join("")}</span></div>` : "";
-    const action = done
+    const plan = loops.map((l) => `<div class="${part === "all" || l.n === cl ? "open" : ""}" title="Loop ${l.n} · ${part === "all" || l.n === cl ? "will open" : "will close"}">${l.n}</div>`).join("");
+    const action = !started
+      ? `<span class="inpu"><button class="btn primary" data-act="cal-start">${part === "one" ? `Start — open loop ${cl}, close the rest` : "Start — open all six"}</button></span>`
+      : done
       ? `<span class="pumpchk"><span class="seg" role="group" aria-label="Pump speed to run">${[1, 2, 3].map((x) => `<button class="${s.pump_speed === x ? "on" : ""}" data-act="cal-run" data-v="${x}">${x}</button>`).join("")}</span>${this._s.runSaved ? `<span class="status online">Saved to Settings</span>` : ""}</span>`
       : `<span class="inpu"><input id="lpm" class="inp" type="number" step="0.1" min="0" inputmode="decimal" placeholder="0.0" aria-label="Litres per minute"><span class="small">l/min</span><button class="btn sm primary${wait ? " off" : ""}" data-act="cal-save"${wait ? ' aria-disabled="true"' : ""}>${wait ? "Waiting for the valves…" : "Save reading"}</button><button class="btn sm quiet" data-act="cal-skip">Skip</button></span>`;
     const row = (name, base) => `<tr><td class="part">${esc(name)}</td>${CAL_ORDER.map((k, j) => {
       const at = base + j, val = this._calValue(at), cur = at === i;
-      return `<td class="num${cur ? " cur" : val == null ? " pend" : ""}">${cur ? "reading…" : val == null ? "—" : f1(val)}</td>`;
+      return `<td class="num${cur ? " cur" : val == null ? " pend" : ""}">${cur ? (started ? "reading…" : "next") : val == null ? "—" : f1(val)}</td>`;
     }).join("")}</tr>`;
     return `${this._head("Calibrate flow", "The rotameter on the manifold — the little glass tube with a float — shows the water through one loop. Read it at each pump speed and with the pump off: first with one loop open, then with all six. The valves move only twice; the eight readings themselves take seconds. Flow times the supply–return difference gives the floor's output in kW.")}
       <div class="moves"><b>This moves the real valves, twice.</b> Part 1 opens loop ${cl} and closes the rest; part 2 opens all six. Each change takes about ${Math.round(mv.act / 60)} min. In between you only change the pump. When you finish or leave, every loop goes back to how it was.</div>
       <section><div class="sl">${title} <span class="est">— reading ${Math.min(i + 1, 8)} of 8</span></div><div class="band">${picker}<div class="row tall"><div class="grow">
         <div class="progress"><div style="width:${(i / 8) * 100}%"></div></div>
         <div class="t" style="font:700 20px/1.3 Barlow;margin:12px 0 6px">${esc(instruction)}</div><div class="sub">${esc(detail)}</div>
-        ${!done && (wait || i % 4 === 0) ? `<div style="margin:12px 0;display:flex;flex-direction:column;gap:8px">${this._valveTiles(data, loops)}</div>` : '<div style="height:12px"></div>'}
+        ${!started ? `<div style="margin:12px 0;display:flex;flex-direction:column;gap:8px"><div class="valves">${plan}</div><div class="small">What Start sets: blue loops open, the rest close.</div></div>` : ""}
+        ${started && !done && (wait || i % 4 === 0) ? `<div style="margin:12px 0;display:flex;flex-direction:column;gap:8px">${this._valveTiles(data, loops)}</div>` : '<div style="height:12px"></div>'}
         ${action}</div></div></div></section>
       <section><div class="sl">Readings · l/min through one loop</div><div class="band tscroll"><table class="ctable"><tr><th></th>${CAL_ORDER.map((k) => `<th class="num">${k ? "Speed " + k : "Pump off"}</th>`).join("")}</tr>
         ${row(`Loop ${cl} alone`, 0)}${row("All six open", 4)}</table></div>
