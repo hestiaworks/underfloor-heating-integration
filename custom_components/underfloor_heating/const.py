@@ -53,3 +53,6 @@ MIN_VERSIONS = {"ebus_boiler": "0.1.0", "room_thermostat": "0.18.0"}
 MODULE_NAMES = {"ebus_boiler": "Boiler", "room_thermostat": "Room Thermostat"}
 
 SIGNAL_UPDATE = f"{DOMAIN}_update"
+
+STORE_KEY = DOMAIN
+STORE_VERSION = 1
