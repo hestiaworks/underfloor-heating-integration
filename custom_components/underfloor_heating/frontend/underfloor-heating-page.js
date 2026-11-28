@@ -506,6 +506,8 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .vrow .inp{max-width:320px}
 .progress{height:4px;background:var(--raised)}
 .mono.left{text-align:left}
+.vcell{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.vic{width:20px;height:14px;flex:none;stroke-width:1.6;stroke-linejoin:round;overflow:visible}
 .optional{font:400 12px/1 Barlow;color:var(--muted);margin-left:6px}
 .picker{padding:12px 16px;display:flex;flex-direction:column;gap:8px;background:var(--canvas);border-top:1px solid var(--line)}
 .picker .inp{max-width:none}
@@ -515,7 +517,7 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .pk-results button:hover{background:var(--raised)}
 .pk-results button.on{background:var(--wash)}
 .pk-results small{font:400 11px/1.3 'Roboto Mono',monospace;color:var(--muted)}
-.lshead,.lsrow{display:grid;grid-template-columns:36px minmax(0,1.4fr) 120px minmax(0,1.2fr) 112px 72px;align-items:center;gap:16px;padding:0 16px}
+.lshead,.lsrow{display:grid;grid-template-columns:36px minmax(0,1.4fr) 150px minmax(0,1.2fr) 150px 72px;align-items:center;gap:16px;padding:0 16px}
 .lshead{min-height:36px;font:600 11px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 .lsrow{min-height:56px;padding-top:10px;padding-bottom:10px}
 .lsrow.editing{background:var(--wash);box-shadow:inset 3px 0 0 var(--accent)}
@@ -617,6 +619,12 @@ const STATUS_PILL = { Heating: "status open", Idle: "status offline", Summer: "s
 const VALVE_PILL = {
   open: ["Open", "status open"], opening: ["Opening", "status open"], closed: ["Closed", "status offline"],
   closing: ["Closing", "status offline"], unknown: ["Unknown", "status warn"],
+};
+// The valve symbol from heating drawings: a bow-tie. Hollow = normally open, filled = normally closed.
+const valveIcon = (style) => `<svg class="vic" viewBox="0 0 24 16" aria-hidden="true"><path d="M2 2 12 8 2 14ZM22 2 12 8 22 14Z" style="${style}"></path></svg>`;
+const NOW_ICON = {
+  open: "fill:var(--c-return);stroke:var(--c-return)", opening: "fill:var(--c-open-wash);stroke:var(--c-return)",
+  closed: "fill:none;stroke:var(--muted)", closing: "fill:var(--raised);stroke:var(--muted)", unknown: "fill:var(--wash);stroke:var(--pending)",
 };
 const fullName = (loop) => (/^loop\s*\d+$/i.test(loop.name.trim()) ? `Loop ${loop.n}` : `Loop ${loop.n} · ${loop.name}`);
 const dur = (s) => (s >= 60 && s % 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s / 60)} min`);
@@ -1447,7 +1455,8 @@ class UnderfloorHeatingPage extends HTMLElement {
       const editing = this._s.editLoop === l.n;
       const row = `<div class="lsrow${editing ? " editing" : ""}"><span class="idx">${l.n}</span>
         <div class="lname"><div class="nm">${esc(fullName(l))}</div><div class="small">${esc(l.rooms.map(roomName).join(" · ") || "Not assigned yet")}</div></div>
-        <span class="small">${l.valve_type === "nc" ? "Normally closed" : "Normally open"}</span><span class="mono">${esc(l.relay)}</span><span class="small">${esc(vnow)}</span>
+        <span class="vcell small">${valveIcon(l.valve_type === "nc" ? "fill:var(--muted);stroke:var(--muted)" : "fill:none;stroke:var(--muted)")}${l.valve_type === "nc" ? "Normally closed" : "Normally open"}</span>
+        <span class="mono left">${esc(l.relay)}</span><span class="vcell small">${valveIcon(NOW_ICON[live?.valve] || NOW_ICON.unknown)}${esc(vnow)}</span>
         <button class="btn sm quiet" data-act="edit-loop" data-v="${l.n}" aria-expanded="${editing}">${editing ? "Close" : "Edit"}</button></div>`;
       if (!editing) return row;
       const rp = this._picker(`relay${l.n}`, `loops.${l.n}.relay`, l.relay, "relay");
