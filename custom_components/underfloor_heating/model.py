@@ -56,6 +56,7 @@ class Room:
     surface_max: float = SURFACE_MAX
     order: list[int] = field(default_factory=list)  # the room's loops, in opening order
     most_open: int = 1
+    window_sensor: str | None = None  # pauses the room's loops while open (also Room Thermostat's window state)
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,9 @@ class Settings:
     add_below: float = ADD_BELOW
     add_after_s: float = ADD_AFTER_S
     rotate: bool = False
+    window_pause: bool = True  # pause floor loops while a window is open
     window_delay_s: float = WINDOW_DELAY_S
+    surface_limit: bool = False  # needs a floor sensor; off by default
     season: bool = True  # used only while Room Thermostat is not linked
     exercise: dict = field(default_factory=lambda: dict(EXERCISE))
 

@@ -122,6 +122,7 @@ class UfhCoordinator:
         self._watch = [async_track_state_change_event(self.hass, relays, self._relay_changed)]
         others = [cfg.supply, cfg.ret]
         others += [r.floor_sensor for r in cfg.rooms.values() if r.floor_sensor]
+        others += [r.window_sensor for r in cfg.rooms.values() if r.window_sensor]
         if cfg.settings.pump_plug:
             others.append(cfg.settings.pump_plug)
         self._watch.append(async_track_state_change_event(self.hass, others, self._other_changed))
@@ -300,7 +301,13 @@ class UfhCoordinator:
         rt_linked = "room_thermostat" in store.links
         surface = {rid: _float(hass.states.get(r.floor_sensor)) for rid, r in cfg.rooms.items() if r.floor_sensor}
         wants, store.rooms, room_reasons = room_logic.room_wants(cfg, self.demands, store.rooms, now, today)
-        inputs = Inputs(now, self.supply, self.heating_season, rt_linked, self.demands, surface, wants, room_reasons)
+        windows = {}
+        for rid, room in cfg.rooms.items():
+            st_w = hass.states.get(room.window_sensor) if room.window_sensor else None
+            if st_w is not None and st_w.state == "on":
+                windows[rid] = st_w.last_changed.timestamp()
+        inputs = Inputs(now, self.supply, self.heating_season, rt_linked, self.demands, surface, wants, room_reasons,
+                        windows)
 
         # Hand-over: a loop Room Thermostat can now control is held where it is until Auto.
         ctl = {n: controllable(n, cfg, inputs, store.heard) for n in cfg.loops}

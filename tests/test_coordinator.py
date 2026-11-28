@@ -184,3 +184,35 @@ async def test_day_stats_accumulate(hass, house, ufh, freezer):
     today = dt_util.as_local(dt_util.utcnow()).date().isoformat()
     day = runtime.store.days[today]
     assert day.open_min.get(1, 0) >= 2 and day.open_min.get(2, 0) == 0
+
+
+async def test_window_sensor_pauses_a_room_loop(hass, house, freezer):
+    entry = await setup(hass)
+    runtime = rt(hass, entry)
+    c = runtime.coordinator
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 6: replace(cfg.loops[6], rooms=["bathroom"])},
+                                   rooms={"bathroom": Room("bathroom", "Bathroom", "rt", order=[6], window_sensor="binary_sensor.bath_window")})
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.18.0")
+    hass.states.async_set("binary_sensor.bath_window", "off")
+    c.config_changed()
+
+    def demand():
+        return Demand("bathroom", True, 20.0, 22.0, False, False, dt_util.utcnow().timestamp())
+
+    await c.set_demand(demand())
+    await c.set_loop(6, "auto")
+    for _ in range(61):
+        await advance(hass, freezer, 1)
+        await c.set_demand(demand())
+    assert house.relay(6) == "off"
+    hass.states.async_set("binary_sensor.bath_window", "on")
+    await hass.async_block_till_done()
+    for _ in range(14):
+        await advance(hass, freezer, 1)
+        await c.set_demand(demand())
+    assert house.relay(6) == "off"
+    for _ in range(2):
+        await advance(hass, freezer, 1)
+        await c.set_demand(demand())
+    assert house.relay(6) == "on"  # paused 15 min after the window opened

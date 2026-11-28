@@ -54,6 +54,7 @@ class Inputs:
     surface: dict[str, float | None]
     room_wants: dict[int, bool | None]
     room_reasons: dict[int, str] = field(default_factory=dict)
+    windows: dict[str, float] = field(default_factory=dict)  # room → open since, from its window sensor
 
 
 @dataclass(frozen=True)
@@ -108,7 +109,10 @@ def decide(cfg: Config, states: dict[int, LoopState], guard: Guard, inputs: Inpu
     for n, loop in cfg.loops.items():
         st = states[n]
         demands = [inputs.demands[r] for r in loop.rooms if r in inputs.demands]
-        surface_closed, surface_why = _surface(cfg, n, st.surface_closed, inputs.surface)
+        if s.surface_limit:
+            surface_closed, surface_why = _surface(cfg, n, st.surface_closed, inputs.surface)
+        else:
+            surface_closed, surface_why = False, ""
 
         def verdict(open_: bool, reason: str, rule: Rule) -> Verdict:
             return Verdict(open_, reason, rule, surface_closed)
@@ -134,10 +138,11 @@ def decide(cfg: Config, states: dict[int, LoopState], guard: Guard, inputs: Inpu
             out[n] = verdict(relay_means_open(False, loop.valve_type), "Out of the heating season: valve at rest", "season")
             continue
 
-        window = next((d for d in demands if d.window_open and d.window_since is not None
-                       and now - d.window_since >= s.window_delay_s), None)
-        if window is not None:
-            want, reason, rule = False, f"Window open {int((now - window.window_since) // 60)} min · paused until it closes", "window"
+        since = [d.window_since for d in demands if d.window_open and d.window_since is not None]
+        since += [inputs.windows[r] for r in loop.rooms if r in inputs.windows]
+        first = min(since) if since and s.window_pause else None
+        if first is not None and now - first >= s.window_delay_s:
+            want, reason, rule = False, f"Window open {int((now - first) // 60)} min · paused until it closes", "window"
         else:
             wanted = inputs.room_wants.get(n)
             if wanted is None:

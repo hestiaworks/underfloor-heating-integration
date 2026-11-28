@@ -149,7 +149,7 @@ async def test_link_calls_other_module(hass, ufh, hass_ws_client):
     hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
     client = await hass_ws_client(hass)
     await ask(client, 1, "link", domain="ebus_boiler")
-    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.1.0"}]
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.2.0"}]
     assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
 
 
@@ -168,3 +168,19 @@ async def test_open_all_for_calibration(hass, ufh, house, hass_ws_client):
     await ask(client, 2, "setup/restore")
     await hass.async_block_till_done()
     assert [house.relay(n) for n in range(1, 7)] == ["off", "on", "on", "on", "off", "off"]
+
+
+async def test_settings_save_maps_rooms_like_setup(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "setup/room_add", name="Hall")
+    await ask(client, 2, "setup/room_add", name="Study")
+    cfg = await ask(client, 3, "settings/get")
+    cfg["loops"]["5"]["rooms"] = ["hall", "study"]
+    cfg["loops"]["6"]["rooms"] = ["study"]
+    saved = await ask(client, 4, "settings/save", config=cfg)
+    assert saved["rooms"]["study"]["order"] == [5, 6] and saved["rooms"]["hall"]["order"] == [5]
+    assert "5" in saved["shared"] and "6" not in saved["shared"]
+    cfg = saved
+    cfg["loops"]["1"]["rooms"] = ["nowhere"]
+    err = await fails(client, 5, "settings/save", config=cfg)
+    assert "nowhere" in err["message"]

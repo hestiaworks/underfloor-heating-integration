@@ -21,6 +21,8 @@ const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d; };
 const tab = opt("tab", "Now");
 const setup = opt("setup", "");
+const edit = opt("edit", "");
+const pick = opt("pick", "");
 const out = opt("out", "/tmp/underfloor-heating");
 // Fonts as data URIs: a page loaded with setContent may not read file:// URLs.
 const page = readFileSync(resolve(ROOT, "underfloor-heating-page.js"), "utf8").replace(
@@ -32,6 +34,7 @@ const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="wi
 <underfloor-heating-page></underfloor-heating-page>
 <script>const el=document.querySelector('underfloor-heating-page'); el.hass=window.PREVIEW_HASS;
 setTimeout(()=>{ if ('${tab}'!=='Now') el._set({tab:'${tab}'}); }, 300);
+setTimeout(()=>{ if ('${edit}') { el._s.editLoop = Number('${edit}'); el._s.pk = '${pick}' || null; el._render(); } }, 700);
 setTimeout(()=>{ if ('${setup}') { el._draft = JSON.parse(JSON.stringify(el._settings)); el._s.setup = Number('${setup}'); el._s.find = 5; el._s.cal = 7; el._render(); } }, 500);</script>`;
 const browser = await webkit.launch();
 for (const [name, ctx] of [["desktop", { viewport: { width: 1280, height: 900 } }], ["phone", devices["iPhone 13"]]]) {

@@ -284,6 +284,7 @@ def _validate(raw: dict) -> Config:
     for room in cfg.rooms.values():
         _entity(room.floor_sensor, f"{room.name}'s floor sensor", optional=True)
         _entity(room.sensor, f"{room.name}'s sensor", optional=True)
+        _entity(room.window_sensor, f"{room.name}'s window sensor", optional=True)
     if not s.guard_warn > s.mixing:
         raise vol.Invalid("The supply warning must be above the mixing valve setting")
     if not s.guard_cut > s.guard_warn:
@@ -297,6 +298,26 @@ def _validate(raw: dict) -> Config:
         if loop.valve_type not in ("no", "nc"):
             raise vol.Invalid(f"{loop.name}: valve type must be normally open or normally closed")
     return cfg
+
+
+def normalize_rooms(cfg: Config, known: dict[str, dict]) -> Config:
+    """Rooms follow the loops: each room's order lists the loops that heat it, keeping the
+    order it had; loops with two or more rooms are shared. Unknown room ids are refused."""
+    rooms = dict(cfg.rooms)
+    for loop in cfg.loops.values():
+        for rid in loop.rooms:
+            if rid in rooms:
+                continue
+            info = known.get(rid)
+            if info is None:
+                raise vol.Invalid(f"{loop.name} heats {rid}, which is not a room here or in Room Thermostat")
+            rooms[rid] = Room(rid, info["name"], info["source"], None, None, default_surface(info["name"]), [], 1)
+    for rid, room in list(rooms.items()):
+        mine = [m for m, loop in sorted(cfg.loops.items()) if rid in loop.rooms]
+        order = [m for m in room.order if m in mine] + [m for m in mine if m not in room.order]
+        rooms[rid] = replace(room, order=order, most_open=min(max(room.most_open, 1), max(len(order), 1)))
+    shared = {m: cfg.shared.get(m) or Shared(m) for m, loop in cfg.loops.items() if len(loop.rooms) >= 2}
+    return replace(cfg, rooms=rooms, shared=shared)
 
 
 @websocket_api.require_admin
@@ -317,8 +338,10 @@ async def _save_config(hass, cfg: Config) -> None:
 @websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/settings/save", vol.Required("config"): dict})
 @websocket_api.async_response
 async def ws_settings_save(hass, connection, msg) -> None:
+    runtime = _runtime(hass)
     try:
         cfg = _validate(msg["config"])
+        cfg = normalize_rooms(cfg, room_info(hass, runtime.store.config, "room_thermostat" in runtime.store.links))
     except vol.Invalid as err:
         connection.send_error(msg["id"], "invalid", str(err))
         return
@@ -443,24 +466,14 @@ async def ws_map(hass, connection, msg) -> None:
     runtime = _runtime(hass)
     cfg = runtime.store.config
     n = msg["n"]
-    known = room_info(hass, cfg, "room_thermostat" in runtime.store.links)
-    rooms = dict(cfg.rooms)
-    for rid in msg["rooms"]:
-        if rid not in rooms:
-            info = known.get(rid)
-            if info is None:
-                connection.send_error(msg["id"], "unknown_room", f"No room {rid}")
-                return
-            rooms[rid] = Room(rid, info["name"], info["source"], None, None, default_surface(info["name"]), [], 1)
     loops = {**cfg.loops, n: replace(cfg.loops[n], rooms=list(msg["rooms"]), name=msg.get("name") or cfg.loops[n].name)}
-    # Each room's order: the loops that heat it, keeping the order it had.
-    for rid, room in list(rooms.items()):
-        mine = [m for m, loop in sorted(loops.items()) if rid in loop.rooms]
-        order = [m for m in room.order if m in mine] + [m for m in mine if m not in room.order]
-        rooms[rid] = replace(room, order=order, most_open=min(max(room.most_open, 1), max(len(order), 1)))
-    shared = {m: cfg.shared.get(m) or Shared(m) for m, loop in loops.items() if len(loop.rooms) >= 2}
-    await _save_config(hass, replace(cfg, loops=loops, rooms=rooms, shared=shared))
-    connection.send_result(msg["id"], asdict(loops[n]))
+    try:
+        cfg = normalize_rooms(replace(cfg, loops=loops), room_info(hass, cfg, "room_thermostat" in runtime.store.links))
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], "unknown_room", str(err))
+        return
+    await _save_config(hass, cfg)
+    connection.send_result(msg["id"], asdict(cfg.loops[n]))
 
 
 @websocket_api.require_admin

@@ -82,14 +82,19 @@ def test_hold_beats_room():
     assert v[1].open and v[1].rule == "hold"
 
 
+def surface_on():
+    c = cfg()
+    return replace(c, settings=replace(c.settings, surface_limit=True))
+
+
 def test_surface_closes_at_once():
     s = states(open_=True, changed=T - 300)
-    v = decide(cfg(), s, OK, inputs(surface={"bathroom": 29.0}, wants={6: True}), AUTO)
+    v = decide(surface_on(), s, OK, inputs(surface={"bathroom": 29.0}, wants={6: True}), AUTO)
     assert not v[6].open and v[6].rule == "surface" and v[6].surface_closed
     s[6] = replace(s[6], open=False, surface_closed=True)
-    v = decide(cfg(), s, OK, inputs(surface={"bathroom": 28.5}, wants={6: True}), AUTO)
+    v = decide(surface_on(), s, OK, inputs(surface={"bathroom": 28.5}, wants={6: True}), AUTO)
     assert not v[6].open and v[6].rule == "surface"
-    v = decide(cfg(), s, OK, inputs(surface={"bathroom": 28.0}, wants={6: True}), AUTO)
+    v = decide(surface_on(), s, OK, inputs(surface={"bathroom": 28.0}, wants={6: True}), AUTO)
     assert v[6].open is False or v[6].rule != "surface"  # lifted; the minimum closed time may still hold it
     assert v[6].surface_closed is False
 
@@ -133,3 +138,23 @@ def test_controllable_needs_a_demand():
     assert controllable(2, c, i, {"living_room"}) is False  # not mapped
     unlinked = replace(i, rt_linked=False)
     assert controllable(1, c, unlinked, {"living_room"}) is False
+
+
+def test_surface_limit_is_off_by_default():
+    s = states(open_=True, changed=T - 300)
+    v = decide(cfg(), s, OK, inputs(surface={"bathroom": 35.0}, wants={6: True}), AUTO)
+    assert v[6].open and v[6].rule == "room"
+
+
+def test_window_pause_can_be_turned_off():
+    c = cfg()
+    c = replace(c, settings=replace(c.settings, window_pause=False))
+    w = {"living_room": demand("living_room", window=True, since=T - 60 * 60)}
+    v = decide(c, states(), OK, inputs(demands=w, wants={1: True}), AUTO)
+    assert v[1].open and v[1].rule == "room"
+
+
+def test_window_from_a_room_sensor():
+    i = replace(inputs(wants={1: True}), windows={"living_room": T - 16 * 60})
+    v = decide(cfg(), states(), OK, i, AUTO)
+    assert not v[1].open and v[1].rule == "window"

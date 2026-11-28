@@ -27,9 +27,9 @@
   };
   const config = {
     loops: Object.fromEntries(data.loops.map((l) => [String(l.n), { n: l.n, name: l.name, relay: l.relay, valve_type: "no", rooms: l.rooms.map((r) => r.id), flow_alone: null, flow_all: null }])),
-    rooms: { living_room: { id: "living_room", name: "Living room", source: "rt", sensor: null, floor_sensor: null, surface_max: 27, order: [2, 1, 3, 4], most_open: 2 } },
+    rooms: { living_room: { id: "living_room", name: "Living room", source: "rt", sensor: null, floor_sensor: null, surface_max: 27, order: [2, 1, 3, 4], most_open: 2, window_sensor: "binary_sensor.living_room_window" } },
     shared: {},
-    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, calibrated_speed: null, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_delay_s: 900, season: true, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
+    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, calibrated_speed: null, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
     supply: "sensor.under_floor_heating_temperature_supply", ret: "sensor.under_floor_heating_temperature_return",
   };
   // A week of history: loops 1 and 6 open most days, the pump with them.
@@ -53,7 +53,18 @@
   config.settings.calibrated_speed = 2;
   window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config, "underfloor_heating/history": history,
     "underfloor_heating/chart": { start: t0, end: t1, step: 5, points: pts } };
+  const st = (id, name, attrs = {}, state = "off") => [id, { entity_id: id, state, attributes: { friendly_name: name, ...attrs } }];
+  const states = Object.fromEntries([
+    ...[1, 2, 3, 4, 5, 6].map((n) => st(`switch.under_floor_heating_relay_${n}`, `Under Floor Heating Relay_${n}`)),
+    st("switch.manifold_pump_plug", "Manifold pump plug"), st("switch.kettle", "Kettle"),
+    st("sensor.under_floor_heating_temperature_supply", "Supply", { device_class: "temperature" }, "27.2"),
+    st("sensor.under_floor_heating_temperature_return", "Return", { device_class: "temperature" }, "26.8"),
+    st("sensor.hall_temperature", "Hall temperature", { device_class: "temperature" }, "19.8"),
+    st("binary_sensor.living_room_window", "Living room window", { device_class: "window" }),
+    st("binary_sensor.front_door", "Front door", { device_class: "door" }, "on"),
+  ]);
   window.PREVIEW_HASS = {
+    states,
     connection: { subscribeMessage: async (cb) => { window.__push = (patch) => cb({ ...data, ...(patch || {}) }); setTimeout(() => cb(data), 0); return () => {}; } },
     callWS: async (msg) => window.PREVIEW_ANSWERS?.[msg.type] ?? {},
   };
