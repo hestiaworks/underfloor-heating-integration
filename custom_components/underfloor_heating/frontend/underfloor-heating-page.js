@@ -507,7 +507,8 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .progress{height:4px;background:var(--raised)}
 .mono.left{text-align:left}
 .vcell{display:inline-flex;align-items:center;gap:8px;min-width:0}
-.vic{width:20px;height:14px;flex:none;stroke-width:1.6;stroke-linejoin:round;overflow:visible}
+.vic2{width:18px;height:18px;flex:none;overflow:visible}
+.badge{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:18px;padding:0 4px;border:1px solid var(--line);border-radius:2px;font:600 10px/1 'Roboto Mono',monospace;color:var(--muted);letter-spacing:.04em}
 .optional{font:400 12px/1 Barlow;color:var(--muted);margin-left:6px}
 .picker{padding:12px 16px;display:flex;flex-direction:column;gap:8px;background:var(--canvas);border-top:1px solid var(--line)}
 .picker .inp{max-width:none}
@@ -620,11 +621,16 @@ const VALVE_PILL = {
   open: ["Open", "status open"], opening: ["Opening", "status open"], closed: ["Closed", "status offline"],
   closing: ["Closing", "status offline"], unknown: ["Unknown", "status warn"],
 };
-// The valve symbol from heating drawings: a bow-tie. Hollow = normally open, filled = normally closed.
-const valveIcon = (style) => `<svg class="vic" viewBox="0 0 24 16" aria-hidden="true"><path d="M2 2 12 8 2 14ZM22 2 12 8 22 14Z" style="${style}"></path></svg>`;
-const NOW_ICON = {
-  open: "fill:var(--c-return);stroke:var(--c-return)", opening: "fill:var(--c-open-wash);stroke:var(--c-return)",
-  closed: "fill:none;stroke:var(--muted)", closing: "fill:var(--raised);stroke:var(--muted)", unknown: "fill:var(--wash);stroke:var(--pending)",
+// Valve now: a water drop, blue while water flows, crossed out when it doesn't, orange when unknown.
+const DROP = "M9 1.5C6 6 3.5 9 3.5 11.5a5.5 5.5 0 0 0 11 0C14.5 9 12 6 9 1.5Z";
+const dropIcon = (state) => {
+  const style = {
+    open: "fill:var(--c-return)", opening: "fill:var(--c-open-wash);stroke:var(--c-return);stroke-width:1.4",
+    closed: "fill:none;stroke:var(--muted);stroke-width:1.4", closing: "fill:var(--raised);stroke:var(--muted);stroke-width:1.4",
+  }[state];
+  if (!style) return `<svg class="vic2" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="var(--pending)" stroke-width="1.5"></circle><text x="9" y="12.5" text-anchor="middle" font-size="10" font-weight="700" fill="var(--pending)">?</text></svg>`;
+  const slash = state === "closed" || state === "closing" ? '<path d="M2 16 16 2" stroke="var(--muted)" stroke-width="1.6"></path>' : "";
+  return `<svg class="vic2" viewBox="0 0 18 18" aria-hidden="true"><path d="${DROP}" style="${style}"></path>${slash}</svg>`;
 };
 const fullName = (loop) => (/^loop\s*\d+$/i.test(loop.name.trim()) ? `Loop ${loop.n}` : `Loop ${loop.n} · ${loop.name}`);
 const dur = (s) => (s >= 60 && s % 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s / 60)} min`);
@@ -1455,8 +1461,8 @@ class UnderfloorHeatingPage extends HTMLElement {
       const editing = this._s.editLoop === l.n;
       const row = `<div class="lsrow${editing ? " editing" : ""}"><span class="idx">${l.n}</span>
         <div class="lname"><div class="nm">${esc(fullName(l))}</div><div class="small">${esc(l.rooms.map(roomName).join(" · ") || "Not assigned yet")}</div></div>
-        <span class="vcell small">${valveIcon(l.valve_type === "nc" ? "fill:var(--muted);stroke:var(--muted)" : "fill:none;stroke:var(--muted)")}${l.valve_type === "nc" ? "Normally closed" : "Normally open"}</span>
-        <span class="mono left">${esc(l.relay)}</span><span class="vcell small">${valveIcon(NOW_ICON[live?.valve] || NOW_ICON.unknown)}${esc(vnow)}</span>
+        <span class="vcell small"><span class="badge">${l.valve_type === "nc" ? "NC" : "NO"}</span>${l.valve_type === "nc" ? "Normally closed" : "Normally open"}</span>
+        <span class="mono left">${esc(l.relay)}</span><span class="vcell small">${dropIcon(live?.valve)}${esc(vnow)}</span>
         <button class="btn sm quiet" data-act="edit-loop" data-v="${l.n}" aria-expanded="${editing}">${editing ? "Close" : "Edit"}</button></div>`;
       if (!editing) return row;
       const rp = this._picker(`relay${l.n}`, `loops.${l.n}.relay`, l.relay, "relay");
