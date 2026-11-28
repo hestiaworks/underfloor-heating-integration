@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN, LOOPS
 from .coordinator import UfhCoordinator
+from .page import async_register_page, async_setup_page_assets, async_unregister_page
 from .services import async_register_services, watch_linked_entries
 from .store import UfhStore
 
@@ -45,6 +46,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
     await coordinator.async_start()
     async_register_services(hass)
+    if not hass.data.get(f"{DOMAIN}_ws"):
+        from .websocket import async_register as async_register_websocket
+
+        async_register_websocket(hass)
+        await async_setup_page_assets(hass)
+        hass.data[f"{DOMAIN}_ws"] = True
+    async_register_page(hass)
     entry.async_on_unload(watch_linked_entries(hass, runtime))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -55,4 +63,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if ok:
         runtime: Runtime = hass.data[DOMAIN].pop(entry.entry_id)
         await runtime.coordinator.async_stop()
+        async_unregister_page(hass)
     return ok

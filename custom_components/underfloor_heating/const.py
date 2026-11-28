@@ -56,3 +56,6 @@ SIGNAL_UPDATE = f"{DOMAIN}_update"
 
 STORE_KEY = DOMAIN
 STORE_VERSION = 1
+
+PAGE_COMPONENT = "underfloor-heating-page"
+PAGE_URL_PATH = "underfloor-heating"

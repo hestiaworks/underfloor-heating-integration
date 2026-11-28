@@ -71,6 +71,7 @@ class UfhCoordinator:
         self.controllable: dict[int, bool] = {}
         self.problems: list[diagnostics.Problem] = []
         self.exercise: dict[str, Any] | None = None
+        self.override: dict[int, bool] | None = None  # Setup: one loop open alone
         self.opened_at: float | None = None
         self.all_closed_at: float | None = None
         self.pump_on: bool | None = None
@@ -211,6 +212,15 @@ class UfhCoordinator:
         await self.evaluate("set loop")
         await self.store.async_save_now()
 
+    async def isolate(self, n: int) -> None:
+        """Setup: only loop n open, every other closed, until restore()."""
+        self.override = {m: m == n for m in self.store.config.loops}
+        await self.evaluate("setup isolate")
+
+    async def restore(self) -> None:
+        self.override = None
+        await self.evaluate("setup restore")
+
     async def set_all_auto(self) -> None:
         for n, st in self.store.loops.items():
             if self.controllable.get(n) and st.hold is not None:
@@ -288,6 +298,9 @@ class UfhCoordinator:
 
         verdicts = decide(cfg, store.loops, guard, inputs, ctl)
         verdicts = self._apply_exercise(verdicts, now, guard)
+        if self.override is not None and guard.state != "cut":
+            verdicts = {n: Verdict(self.override.get(n, False), "Setup · finding the loops", v.rule, v.surface_closed)
+                        for n, v in verdicts.items()}
         self.verdicts = verdicts
 
         for n, loop in cfg.loops.items():
@@ -331,9 +344,9 @@ class UfhCoordinator:
         loop = cfg.loops[n]
         st = store.loops[n]
         changed = v.open != st.open
-        exercising = self.exercise is not None and v.reason.startswith("Summer exercise")
+        exercising = v.reason.startswith(("Summer exercise", "Setup"))
         if changed:
-            if not exercising and not v.reason.startswith("Summer exercise"):
+            if not exercising:
                 log_decision(self.hass, store, f"{loop.name} {'opened' if v.open else 'closed'}", v.reason, n, v.open)
             store.loops[n] = replace(st, open=v.open, changed_at=now if not exercising else st.changed_at,
                                      surface_closed=v.surface_closed)

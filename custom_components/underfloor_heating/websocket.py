@@ -1,0 +1,529 @@
+"""The page's API: the live manifold, history, settings, setup steps and links. Admin only."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, replace
+from datetime import date, timedelta
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN, MIN_VERSIONS, MODULE_NAMES, SIGNAL_UPDATE
+from .history import chart_for_period, local_range
+from .model import Config, Room, Shared, default_surface, floor_minimum, shared_loops
+from .rooms import shared_wants
+from .services import own_version, unlink
+from .store import Link
+
+def _runtime(hass):
+    from . import runtime_of
+
+    return runtime_of(hass)
+
+
+def _float(state) -> float | None:
+    if state is None or state.state in ("unknown", "unavailable", ""):
+        return None
+    try:
+        return float(state.state)
+    except ValueError:
+        return None
+
+
+def _by_unique_suffix(hass: HomeAssistant, platform: str, suffix: str):
+    for entry in er.async_get(hass).entities.values():
+        if entry.platform == platform and entry.unique_id.endswith(f"_{suffix}"):
+            return hass.states.get(entry.entity_id)
+    return None
+
+
+def room_info(hass: HomeAssistant, cfg: Config, linked: bool) -> dict[str, dict]:
+    """Every room the module can map: Room Thermostat's (while linked) and its own."""
+    out: dict[str, dict] = {}
+    if linked:
+        for entry in er.async_get(hass).entities.values():
+            if entry.platform != "room_thermostat" or entry.domain != "climate":
+                continue
+            state = hass.states.get(entry.entity_id)
+            if state is None:
+                continue
+            a = state.attributes
+            out[entry.unique_id] = {"id": entry.unique_id, "name": a.get("friendly_name") or entry.unique_id,
+                                    "source": "rt", "temperature": a.get("current_temperature"),
+                                    "target": a.get("temperature", a.get("target_temp_low")),
+                                    "action": a.get("hvac_action")}
+    for rid, room in cfg.rooms.items():
+        if rid in out:
+            out[rid]["surface_max"] = room.surface_max
+            out[rid]["floor_sensor"] = room.floor_sensor
+            continue
+        out[rid] = {"id": rid, "name": room.name, "source": room.source, "sensor": room.sensor,
+                    "temperature": _float(hass.states.get(room.sensor)) if room.sensor else None,
+                    "target": None, "action": None, "surface_max": room.surface_max,
+                    "floor_sensor": room.floor_sensor}
+    return out
+
+
+def now_payload(hass: HomeAssistant) -> dict[str, Any]:
+    runtime = _runtime(hass)
+    store, c = runtime.store, runtime.coordinator
+    cfg, s = store.config, store.config.settings
+    now = dt_util.utcnow().timestamp()
+    rt_linked = "room_thermostat" in store.links
+    rooms = room_info(hass, cfg, rt_linked)
+    flows, shares = c.flows(), c.shares()
+    shared = {}
+    for n in shared_loops(cfg):
+        members = [cfg.rooms[r] for r in cfg.loops[n].rooms if r in cfg.rooms]
+        sh = cfg.shared.get(n) or Shared(n)
+        _want, why, opener, closer = shared_wants(sh, members, c.demands, now)
+        shared[str(n)] = {"roles": sh.roles, "opener": opener, "closer": closer, "margin": sh.margin, "why": why,
+                          "chosen_opener": sh.opener, "chosen_closer": sh.closer}
+    loops = []
+    for n, loop in sorted(cfg.loops.items()):
+        st = store.loops.get(n)
+        v = c.verdicts.get(n)
+        role = {}
+        if str(n) in shared:
+            role = {shared[str(n)]["opener"]: "opens", shared[str(n)]["closer"]: "closes"}
+        loops.append({
+            "n": n, "name": loop.name, "valve_type": loop.valve_type, "relay": loop.relay,
+            "rooms": [{**rooms.get(r, {"id": r, "name": r}), "role": role.get(r)} for r in loop.rooms],
+            "valve": c.valves.get(n, "unknown"), "wanted": None if v is None else v.open,
+            "reason": None if v is None else v.reason, "rule": None if v is None else v.rule,
+            "mode": st.mode if st else "manual", "hold": st.hold if st else None,
+            "controllable": bool(c.controllable.get(n)), "changed_at": st.changed_at if st else None,
+            "flow": flows.get(n), "share": shares.get(n), "flow_alone": loop.flow_alone,
+            "unknown_since": c.unknown_since.get(n),
+        })
+    boiler: dict[str, Any] = {"linked": "ebus_boiler" in store.links}
+    if boiler["linked"]:
+        status = _by_unique_suffix(hass, "ebus_boiler", "status_code")
+        boiler.update({
+            "flow": _float(_by_unique_suffix(hass, "ebus_boiler", "flow_temperature")),
+            "flame": (st.state == "on") if (st := _by_unique_suffix(hass, "ebus_boiler", "flame")) else None,
+            "status": status.state if status else None,
+            "status_label": status.attributes.get("label") if status else None,
+        })
+    ex = s.exercise
+    return {
+        "status": c.status(), "season": c.heating_season, "guard": asdict(store.guard),
+        "manifold": {"supply": c.supply, "return": c.ret,
+                     "delta": round(c.supply - c.ret, 1) if c.supply is not None and c.ret is not None else None,
+                     "heat_kw": c.heat(), "mixing": s.mixing, "warn": s.guard_warn, "cut": s.guard_cut},
+        "pump": {"plug": s.pump_plug, "on": c.pump_on, "speed": s.pump_speed, "start_s": s.pump_start_s,
+                 "power_on": c._plug_power_on()},
+        "problems": [asdict(p) for p in c.problems],
+        "loops": loops, "shared": shared, "rooms": list(rooms.values()),
+        "boiler": boiler,
+        "floor_minimum": {"flow": floor_minimum(s), "sent": c.request_at is not None},
+        "links": {d: asdict(link) for d, link in store.links.items()},
+        "exercise": {**ex, "last": store.exercise_last, "running": c.exercise is not None},
+        "setup": {k: v for k, v in store.setup.items() if k != "hardware_from_flow"},
+        "settings": asdict(s),
+        "isolated": next((n for n, o in (c.override or {}).items() if o), None),
+    }
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/subscribe"})
+@websocket_api.async_response
+async def ws_subscribe(hass, connection, msg) -> None:
+    @callback
+    def push() -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], now_payload(hass)))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_UPDATE, push)
+    connection.send_result(msg["id"])
+    push()
+
+
+def _iso(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid(f"{value!r} is not a date (YYYY-MM-DD)") from err
+
+
+def _kpis(days: list) -> dict[str, Any] | None:
+    if not days:
+        return None
+    n = len(days)
+    loops = sorted({k for d in days for k in d.open_min})
+    kwh = [d.kwh for d in days if d.kwh is not None]
+    return {
+        "kwh_per_day": round(sum(kwh) / len(kwh), 2) if kwh else None,
+        "pump_hours": round(sum(d.pump_min for d in days) / n / 60, 2),
+        "open_hours": {str(k): round(sum(d.open_min.get(k, 0) for d in days) / n / 60, 2) for k in loops},
+    }
+
+
+def _timeline(store, start: float, end: float) -> dict[str, list[list[float]]]:
+    """Open spans per loop, from the logged valve changes."""
+    out: dict[str, list[list[float]]] = {}
+    for n in store.config.loops:
+        changes = [e for e in store.log if e.loop == n and e.open is not None]
+        before = [e for e in changes if e.t < start]
+        inside = [e for e in changes if start <= e.t < end]
+        if before:
+            is_open = before[-1].open
+        elif inside:
+            is_open = not inside[0].open
+        else:
+            st = store.loops.get(n)
+            is_open = bool(st and st.open)
+        spans, since = [], start if is_open else None
+        for e in inside:
+            if e.open and since is None:
+                since = e.t
+            elif not e.open and since is not None:
+                spans.append([since, e.t])
+                since = None
+        if since is not None:
+            spans.append([since, end])
+        out[str(n)] = spans
+    return out
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "underfloor_heating/history",
+    vol.Required("start"): _iso, vol.Required("end"): _iso,
+    vol.Optional("compare"): vol.Any(None, vol.In(["previous", "custom", "none"])),
+    vol.Optional("compare_start"): _iso, vol.Optional("compare_end"): _iso,
+})
+@websocket_api.async_response
+async def ws_history(hass, connection, msg) -> None:
+    store = _runtime(hass).store
+    today = dt_util.now().date()
+    start, end = sorted((min(msg["start"], today), min(msg["end"], today)))
+    compare = msg.get("compare", "previous") or "none"
+    if compare == "previous":
+        span = (end - start).days + 1
+        base = (start - timedelta(days=span), start - timedelta(days=1))
+    elif compare == "custom":
+        if "compare_start" not in msg or "compare_end" not in msg:
+            connection.send_error(msg["id"], "invalid_format", "A custom comparison needs compare_start and compare_end")
+            return
+        base = tuple(sorted((min(msg["compare_start"], today), min(msg["compare_end"], today))))
+    else:
+        compare, base = "none", None
+
+    def days_in(a: date, b: date) -> list:
+        return [store.days[k] for k in sorted(store.days) if a.isoformat() <= k <= b.isoformat()]
+
+    current = days_in(start, end)
+    base_days = days_in(*base) if base else []
+    t0, t1 = local_range(start, end)
+    connection.send_result(msg["id"], {
+        "range": [start.isoformat(), end.isoformat()], "compare": compare,
+        "base_range": [base[0].isoformat(), base[1].isoformat()] if base else None,
+        "days": [{"date": d.date, "open_min": {str(k): v for k, v in d.open_min.items()},
+                  "pump_min": d.pump_min, "kwh": d.kwh} for d in current],
+        "kpis": _kpis(current) or {"kwh_per_day": None, "pump_hours": 0, "open_hours": {}},
+        "base_kpis": _kpis(base_days) if base else None,
+        "log": [asdict(e) for e in store.log if t0.timestamp() <= e.t <= t1.timestamp()],
+        "timeline": _timeline(store, t0.timestamp(), t1.timestamp()),
+        "start_t": t0.timestamp(), "end_t": t1.timestamp(),
+        "first_day": min(store.days) if store.days else None,
+    })
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "underfloor_heating/chart", vol.Required("start"): _iso, vol.Required("end"): _iso,
+})
+@websocket_api.async_response
+async def ws_chart(hass, connection, msg) -> None:
+    runtime = _runtime(hass)
+    cfg = runtime.store.config
+    today = dt_util.now().date()
+    first, last = sorted((min(msg["start"], today), min(msg["end"], today)))
+    start, end = local_range(first, last)
+    ids = {"sup": cfg.supply, "ret": cfg.ret, "pump": cfg.settings.pump_plug}
+    points, step = await chart_for_period(hass, ids, start, end)
+    connection.send_result(msg["id"], {"start": start.timestamp(), "end": end.timestamp(), "step": step,
+                                       "points": points})
+
+
+def _validate(raw: dict) -> Config:
+    try:
+        cfg = Config.from_dict(raw)
+    except (TypeError, ValueError, KeyError) as err:
+        raise vol.Invalid(f"Settings are not readable: {err}") from err
+    s = cfg.settings
+    if not s.guard_warn > s.mixing:
+        raise vol.Invalid("The supply warning must be above the mixing valve setting")
+    if not s.guard_cut > s.guard_warn:
+        raise vol.Invalid("The cut-off must be above the warning")
+    if s.min_open_s < 0 or s.min_closed_s < 0 or s.pump_start_s < 0 or s.pump_stop_s < 0:
+        raise vol.Invalid("Times cannot be negative")
+    for room in cfg.rooms.values():
+        if room.order and not 1 <= room.most_open <= len(room.order):
+            raise vol.Invalid(f"{room.name}: most loops open at once must be between 1 and {len(room.order)}")
+    for loop in cfg.loops.values():
+        if loop.valve_type not in ("no", "nc"):
+            raise vol.Invalid(f"{loop.name}: valve type must be normally open or normally closed")
+    return cfg
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/settings/get"})
+@callback
+def ws_settings_get(hass, connection, msg) -> None:
+    connection.send_result(msg["id"], _runtime(hass).store.config.to_dict())
+
+
+async def _save_config(hass, cfg: Config) -> None:
+    runtime = _runtime(hass)
+    runtime.store.config = cfg
+    await runtime.store.async_save_now()
+    runtime.coordinator.config_changed()
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/settings/save", vol.Required("config"): dict})
+@websocket_api.async_response
+async def ws_settings_save(hass, connection, msg) -> None:
+    try:
+        cfg = _validate(msg["config"])
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    await _save_config(hass, cfg)
+    connection.send_result(msg["id"], cfg.to_dict())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/loop/set",
+                                  vol.Required("n"): vol.All(int, vol.Range(1, 6)),
+                                  vol.Required("mode"): vol.In(["auto", "open", "closed"])})
+@websocket_api.async_response
+async def ws_loop_set(hass, connection, msg) -> None:
+    await _runtime(hass).coordinator.set_loop(msg["n"], msg["mode"])
+    connection.send_result(msg["id"], {"n": msg["n"], "mode": msg["mode"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/loops/auto"})
+@websocket_api.async_response
+async def ws_all_auto(hass, connection, msg) -> None:
+    await _runtime(hass).coordinator.set_all_auto()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/isolate",
+                                  vol.Required("n"): vol.All(int, vol.Range(1, 6))})
+@websocket_api.async_response
+async def ws_isolate(hass, connection, msg) -> None:
+    await _runtime(hass).coordinator.isolate(msg["n"])
+    connection.send_result(msg["id"], {"isolated": msg["n"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/restore"})
+@websocket_api.async_response
+async def ws_restore(hass, connection, msg) -> None:
+    await _runtime(hass).coordinator.restore()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/step", vol.Required("step"): int})
+@websocket_api.async_response
+async def ws_step(hass, connection, msg) -> None:
+    store = _runtime(hass).store
+    store.setup["step"] = msg["step"]
+    await store.async_save_now()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/finish"})
+@websocket_api.async_response
+async def ws_finish(hass, connection, msg) -> None:
+    runtime = _runtime(hass)
+    runtime.store.setup["done"] = True
+    await runtime.coordinator.restore()
+    await runtime.store.async_save_now()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/measure_start"})
+@websocket_api.async_response
+async def ws_measure_start(hass, connection, msg) -> None:
+    store = _runtime(hass).store
+    store.setup["measure_start"] = dt_util.utcnow().timestamp()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/measure_done"})
+@websocket_api.async_response
+async def ws_measure_done(hass, connection, msg) -> None:
+    store = _runtime(hass).store
+    began = store.setup.pop("measure_start", None)
+    if began is None:
+        connection.send_error(msg["id"], "not_started", "Press Measure first")
+        return
+    seconds = round(dt_util.utcnow().timestamp() - began)
+    store.setup["actuator_measured"] = seconds
+    cfg = store.config
+    await _save_config(hass, replace(cfg, settings=replace(cfg.settings, actuator_s=seconds, pump_start_s=seconds)))
+    connection.send_result(msg["id"], {"seconds": seconds})
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "room"
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/room_add",
+                                  vol.Required("name"): str, vol.Optional("sensor"): vol.Any(None, str)})
+@websocket_api.async_response
+async def ws_room_add(hass, connection, msg) -> None:
+    cfg = _runtime(hass).store.config
+    rid = base = _slug(msg["name"])
+    k = 2
+    while rid in cfg.rooms:
+        rid, k = f"{base}_{k}", k + 1
+    room = Room(rid, msg["name"].strip(), "local", msg.get("sensor"), None, default_surface(msg["name"]), [], 1)
+    await _save_config(hass, replace(cfg, rooms={**cfg.rooms, rid: room}))
+    connection.send_result(msg["id"], asdict(room))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/map",
+                                  vol.Required("n"): vol.All(int, vol.Range(1, 6)), vol.Required("rooms"): [str],
+                                  vol.Optional("name"): str})
+@websocket_api.async_response
+async def ws_map(hass, connection, msg) -> None:
+    runtime = _runtime(hass)
+    cfg = runtime.store.config
+    n = msg["n"]
+    known = room_info(hass, cfg, "room_thermostat" in runtime.store.links)
+    rooms = dict(cfg.rooms)
+    for rid in msg["rooms"]:
+        if rid not in rooms:
+            info = known.get(rid)
+            if info is None:
+                connection.send_error(msg["id"], "unknown_room", f"No room {rid}")
+                return
+            rooms[rid] = Room(rid, info["name"], info["source"], None, None, default_surface(info["name"]), [], 1)
+    loops = {**cfg.loops, n: replace(cfg.loops[n], rooms=list(msg["rooms"]), name=msg.get("name") or cfg.loops[n].name)}
+    # Each room's order: the loops that heat it, keeping the order it had.
+    for rid, room in list(rooms.items()):
+        mine = [m for m, loop in sorted(loops.items()) if rid in loop.rooms]
+        order = [m for m in room.order if m in mine] + [m for m in mine if m not in room.order]
+        rooms[rid] = replace(room, order=order, most_open=min(max(room.most_open, 1), max(len(order), 1)))
+    shared = {m: cfg.shared.get(m) or Shared(m) for m, loop in loops.items() if len(loop.rooms) >= 2}
+    await _save_config(hass, replace(cfg, loops=loops, rooms=rooms, shared=shared))
+    connection.send_result(msg["id"], asdict(loops[n]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/calibrate",
+                                  vol.Required("n"): vol.Any(vol.All(int, vol.Range(1, 6)), "all"),
+                                  vol.Required("lpm"): vol.Any(vol.Coerce(float), {str: vol.Coerce(float)})})
+@websocket_api.async_response
+async def ws_calibrate(hass, connection, msg) -> None:
+    cfg = _runtime(hass).store.config
+    loops = dict(cfg.loops)
+    if msg["n"] == "all":
+        if not isinstance(msg["lpm"], dict):
+            connection.send_error(msg["id"], "invalid", "All-open readings are one value per loop")
+            return
+        for key, value in msg["lpm"].items():
+            loops[int(key)] = replace(loops[int(key)], flow_all=value)
+    else:
+        if isinstance(msg["lpm"], dict):
+            connection.send_error(msg["id"], "invalid", "One reading for one loop")
+            return
+        loops[msg["n"]] = replace(loops[msg["n"]], flow_alone=msg["lpm"])
+    settings = replace(cfg.settings, calibrated_speed=cfg.settings.pump_speed)
+    await _save_config(hass, replace(cfg, loops=loops, settings=settings))
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/exercise/run"})
+@websocket_api.async_response
+async def ws_exercise(hass, connection, msg) -> None:
+    await _runtime(hass).coordinator.run_exercise()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/pump/power_on"})
+@websocket_api.async_response
+async def ws_pump_power_on(hass, connection, msg) -> None:
+    plug = _runtime(hass).store.config.settings.pump_plug
+    if not plug:
+        connection.send_error(msg["id"], "no_plug", "No pump plug is chosen")
+        return
+    select = f"select.{plug.split('.', 1)[1]}_power_on_behavior"
+    await hass.services.async_call("select", "select_option", {"entity_id": select, "option": "on"}, blocking=True)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/link", vol.Required("domain"): str})
+@websocket_api.async_response
+async def ws_link(hass, connection, msg) -> None:
+    runtime, domain = _runtime(hass), msg["domain"]
+    if domain not in MIN_VERSIONS:
+        connection.send_error(msg["id"], "unknown_module", f"Underfloor heating does not link to {domain}")
+        return
+    if not hass.services.has_service(domain, "link"):
+        connection.send_error(msg["id"], "not_installed",
+                              f"{MODULE_NAMES.get(domain, domain)} is not installed, or too old to link")
+        return
+    if domain == "room_thermostat":
+        from .services import relay_heaters
+
+        rooms = relay_heaters(hass, [loop.relay for loop in runtime.store.config.loops.values()])
+        if rooms:
+            connection.send_error(msg["id"], "refused",
+                                  f"Remove the underfloor relays from {', '.join(rooms)}'s heaters in Room Thermostat first")
+            return
+    try:
+        answer = await hass.services.async_call(
+            domain, "link", {"domain": DOMAIN, "entry_id": runtime.entry.entry_id, "version": await own_version(hass)},
+            blocking=True, return_response=True)
+    except Exception as err:  # noqa: BLE001 - the other module's own words
+        connection.send_error(msg["id"], "refused", str(err))
+        return
+    runtime.store.links[domain] = Link(answer["entry_id"], answer["version"])
+    await runtime.store.async_save_now()
+    await runtime.coordinator.evaluate("linked")
+    connection.send_result(msg["id"], {"linked": domain})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/unlink", vol.Required("domain"): str})
+@websocket_api.async_response
+async def ws_unlink(hass, connection, msg) -> None:
+    runtime, domain = _runtime(hass), msg["domain"]
+    if hass.services.has_service(domain, "unlink"):
+        try:
+            await hass.services.async_call(domain, "unlink", {"domain": DOMAIN}, blocking=True, return_response=True)
+        except Exception:  # noqa: BLE001 - unlinking here must not depend on the other side
+            pass
+    await unlink(runtime, domain)
+    connection.send_result(msg["id"], {"unlinked": domain})
+
+
+@callback
+def async_register(hass: HomeAssistant) -> None:
+    for command in (ws_subscribe, ws_history, ws_chart, ws_settings_get, ws_settings_save, ws_loop_set, ws_all_auto,
+                    ws_isolate, ws_restore, ws_step, ws_finish, ws_measure_start, ws_measure_done, ws_room_add,
+                    ws_map, ws_calibrate, ws_exercise, ws_pump_power_on, ws_link, ws_unlink):
+        websocket_api.async_register_command(hass, command)

@@ -1,0 +1,160 @@
+"""What the page asks for over the websocket."""
+
+from datetime import date, timedelta
+
+from custom_components.underfloor_heating.const import DOMAIN
+from custom_components.underfloor_heating.stats import DayStats
+from custom_components.underfloor_heating.store import Entry
+
+
+def rt(hass, entry):
+    return hass.data[DOMAIN][entry.entry_id]
+
+
+async def ask(client, mid, type_, **data):
+    await client.send_json({"id": mid, "type": f"underfloor_heating/{type_}", **data})
+    message = await client.receive_json()
+    assert message["success"], message
+    return message["result"]
+
+
+async def fails(client, mid, type_, **data):
+    await client.send_json({"id": mid, "type": f"underfloor_heating/{type_}", **data})
+    message = await client.receive_json()
+    assert not message["success"], message
+    return message["error"]
+
+
+async def test_subscribe_payload_shape(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "underfloor_heating/subscribe"})
+    assert (await client.receive_json())["success"]
+    p = (await client.receive_json())["event"]
+    assert set(p) >= {"status", "season", "guard", "manifold", "pump", "problems", "loops", "boiler", "floor_minimum",
+                      "links", "exercise", "setup", "rooms"}
+    assert [l["n"] for l in p["loops"]] == [1, 2, 3, 4, 5, 6]
+    loop2 = p["loops"][1]
+    assert (loop2["valve"], loop2["mode"], loop2["controllable"]) == ("closed", "manual", False)
+    assert p["manifold"]["supply"] == 38.0 and p["manifold"]["delta"] == 6.0
+    assert p["boiler"] == {"linked": False}
+
+
+def day(d, loop1, kwh):
+    return DayStats(d, {1: loop1}, 60.0, kwh)
+
+
+async def test_history_range_and_compare(hass, ufh, hass_ws_client):
+    runtime = rt(hass, ufh)
+    today = date.today()
+    for i in range(0, 14):
+        d = (today - timedelta(days=i)).isoformat()
+        runtime.store.days[d] = day(d, 120.0 if i < 7 else 60.0, 20.0 if i < 7 else 10.0)
+    client = await hass_ws_client(hass)
+    s, e = (today - timedelta(days=6)).isoformat(), today.isoformat()
+    r = await ask(client, 1, "history", start=s, end=e, compare="previous")
+    assert r["range"] == [s, e] and len(r["days"]) == 7
+    assert r["base_range"] == [(today - timedelta(days=13)).isoformat(), (today - timedelta(days=7)).isoformat()]
+    assert r["kpis"]["kwh_per_day"] == 20.0 and r["base_kpis"]["kwh_per_day"] == 10.0
+    assert r["kpis"]["open_hours"]["1"] == 2.0
+    r = await ask(client, 2, "history", start=e, end=s, compare="none")
+    assert r["range"] == [s, e] and r["base_kpis"] is None
+    await fails(client, 3, "history", start="28 Nov", end=e)
+
+
+async def test_history_timeline_from_the_log(hass, ufh, hass_ws_client):
+    from homeassistant.util import dt as dt_util
+
+    runtime = rt(hass, ufh)
+    midnight = dt_util.start_of_local_day().timestamp()
+    runtime.store.log = [Entry(midnight + 3600, "Loop 1 closed", "", "Underfloor", 1, False),
+                         Entry(midnight + 7200, "Loop 1 opened", "", "Underfloor", 1, True)]
+    client = await hass_ws_client(hass)
+    today = date.today().isoformat()
+    r = await ask(client, 1, "history", start=today, end=today)
+    spans = r["timeline"]["1"]
+    assert spans[0] == [midnight, midnight + 3600]
+    assert spans[1][0] == midnight + 7200
+
+
+async def test_chart_step(hass, ufh, hass_ws_client):
+    today = date.today()
+    client = await hass_ws_client(hass)
+    r = await ask(client, 1, "chart", start=(today - timedelta(days=29)).isoformat(), end=today.isoformat())
+    assert r["step"] == 15 and r["points"] == []
+
+
+async def test_settings_validation(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    cfg["settings"]["guard_cut"] = 42
+    err = await fails(client, 2, "settings/save", config=cfg)
+    assert "cut-off" in err["message"]
+    cfg["settings"]["guard_cut"] = 50
+    cfg["loops"]["2"]["name"] = "Sofa"
+    saved = await ask(client, 3, "settings/save", config=cfg)
+    assert saved["loops"]["2"]["name"] == "Sofa"
+    assert rt(hass, ufh).store.config.loops[2].name == "Sofa"
+
+
+async def test_isolate_and_restore(hass, ufh, house, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "setup/isolate", n=3)
+    await hass.async_block_till_done()
+    assert [house.relay(n) for n in range(1, 7)] == ["on", "on", "off", "on", "on", "on"]
+    await ask(client, 2, "setup/restore")
+    await hass.async_block_till_done()
+    assert [house.relay(n) for n in range(1, 7)] == ["off", "on", "on", "on", "off", "off"]
+    assert rt(hass, ufh).store.loops[3].hold is False
+
+
+async def test_map_rooms(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    room = await ask(client, 1, "setup/room_add", name="Toilet", sensor="sensor.toilet_presence_sensor_temperature")
+    assert room["id"] == "toilet"
+    await ask(client, 2, "setup/room_add", name="Entryway")
+    await ask(client, 3, "setup/map", n=5, rooms=["entryway", "toilet"], name="Entryway/Toilet")
+    cfg = rt(hass, ufh).store.config
+    assert cfg.loops[5].rooms == ["entryway", "toilet"] and cfg.loops[5].name == "Entryway/Toilet"
+    assert cfg.rooms["toilet"].order == [5] and 5 in cfg.shared
+
+
+async def test_calibration_stored_with_speed(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "setup/calibrate", n=1, lpm=1.2)
+    await ask(client, 2, "setup/calibrate", n="all", lpm={"1": 0.9, "2": 1.0})
+    cfg = rt(hass, ufh).store.config
+    assert (cfg.loops[1].flow_alone, cfg.loops[1].flow_all, cfg.loops[2].flow_all) == (1.2, 0.9, 1.0)
+    assert cfg.settings.calibrated_speed == 2
+
+
+async def test_measure_actuator(hass, ufh, hass_ws_client, freezer):
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "setup/measure_start")
+    freezer.tick(timedelta(seconds=190))
+    r = await ask(client, 2, "setup/measure_done")
+    assert r["seconds"] == 190
+    s = rt(hass, ufh).store.config.settings
+    assert s.actuator_s == 190 and s.pump_start_s == 190
+
+
+async def test_link_calls_other_module(hass, ufh, hass_ws_client):
+    from homeassistant.core import SupportsResponse
+
+    calls = []
+
+    async def other(call):
+        calls.append(dict(call.data))
+        return {"entry_id": "boiler-entry", "version": "0.1.6"}
+
+    hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "link", domain="ebus_boiler")
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.1.0"}]
+    assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
+
+
+async def test_panel_registered(hass, ufh):
+    from homeassistant.components.frontend import DATA_PANELS
+
+    panel = hass.data[DATA_PANELS]["underfloor-heating"]
+    assert panel.component_name == "underfloor-heating-page" and panel.require_admin
