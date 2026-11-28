@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Underfloor heating",
+        "description": "Which switches open the six loop valves, and which sensors sit on the manifold. The supply sensor must be after the mixing valve.",
+        "data": {
+          "relay_1": "Loop 1 relay", "relay_2": "Loop 2 relay", "relay_3": "Loop 3 relay",
+          "relay_4": "Loop 4 relay", "relay_5": "Loop 5 relay", "relay_6": "Loop 6 relay",
+          "supply": "Supply temperature", "return": "Return temperature"
+        }
+      }
+    },
+    "error": {"not_found": "No such entity in Home Assistant"},
+    "abort": {"already_configured": "Underfloor heating is already set up"}
+  },
+  "services": {
+    "link": {"name": "Link", "description": "Link another heating module.", "fields": {"domain": {"name": "Module", "description": "The calling module's domain."}, "entry_id": {"name": "Entry", "description": "The calling module's config entry."}, "version": {"name": "Version", "description": "The calling module's version."}}},
+    "unlink": {"name": "Unlink", "description": "Unlink a heating module.", "fields": {"domain": {"name": "Module", "description": "The module to unlink."}}},
+    "set_room_demand": {"name": "Set room demand", "description": "Room Thermostat tells the floor whether a room wants heat.", "fields": {"room": {"name": "Room", "description": "Room Thermostat room id."}, "demand": {"name": "Demand", "description": "The room wants heat from the floor."}, "temperature": {"name": "Temperature", "description": "Current room temperature."}, "target": {"name": "Target", "description": "Room target."}, "window_open": {"name": "Window open", "description": "A window in the room is open."}, "frost": {"name": "Frost", "description": "The room is in frost protection."}}},
+    "set_loop": {"name": "Set loop", "description": "Set a loop to Auto, Open or Closed.", "fields": {"loop": {"name": "Loop", "description": "Loop number, 1 to 6."}, "mode": {"name": "Mode", "description": "Auto, Open or Closed."}}}
+  }
+}
