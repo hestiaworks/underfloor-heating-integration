@@ -35,7 +35,7 @@ def keys(problems):
 
 
 def test_all_quiet():
-    assert keys(run(controllable={n: True for n in range(1, 7)}, cfg=replace(cfg(), settings=replace(cfg().settings, calibrated_speed=2)))) == []
+    assert keys(run(controllable={n: True for n in range(1, 7)}, cfg=replace(cfg(), settings=replace(cfg().settings, flow_one={"2": 1.9})))) == []
 
 
 def test_supply_cutoff_is_critical_and_first():
@@ -95,7 +95,7 @@ def test_standby_loop_after_seven_days():
 
 def test_calibration():
     assert "calibration" in keys(run())
-    c = replace(cfg(), settings=replace(cfg().settings, calibrated_speed=3))
+    c = replace(cfg(), settings=replace(cfg().settings, pump_speed=3, flow_one={"2": 1.9}))
     p = [x for x in run(cfg=c) if x.key == "calibration"][0]
     assert "speed 3" in p.title
 

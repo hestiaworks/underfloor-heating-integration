@@ -42,8 +42,6 @@ class Loop:
     relay: str
     valve_type: Literal["no", "nc"] = DEFAULT_VALVE_TYPE
     rooms: list[str] = field(default_factory=list)
-    flow_alone: float | None = None  # l/min with only this loop open
-    flow_all: float | None = None  # l/min with all six open
 
 
 @dataclass(frozen=True)
@@ -77,7 +75,10 @@ class Settings:
     pump_start_s: float = PUMP_START_S
     pump_stop_s: float = PUMP_STOP_S
     pump_speed: int = PUMP_SPEED
-    calibrated_speed: int | None = None
+    # Rotameter readings through one loop, l/min, by pump speed ("0" = pump off, "1"–"3"):
+    flow_one: dict = field(default_factory=dict)  # only that loop open
+    flow_all: dict = field(default_factory=dict)  # all six open
+    cal_loop: int = 1  # the rotameter read during calibration
     mixing: float = MIXING
     floor_margin: float = FLOOR_MARGIN  # the boiler gets at least mixing + this while a loop is open
     guard_warn: float = MIXING + GUARD_WARN_MARGIN
@@ -138,6 +139,15 @@ def default_config() -> Config:
 
 def default_surface(room_name: str) -> float:
     return SURFACE_MAX_BATHROOM if "bath" in room_name.lower() else SURFACE_MAX
+
+
+def speed_key(s: Settings, pump_on: bool | None) -> str:
+    """Which readings apply: pump off while its plug is off, else the speed set on the pump."""
+    return "0" if pump_on is False else str(s.pump_speed)
+
+
+def calibrated(s: Settings) -> bool:
+    return str(s.pump_speed) in s.flow_one
 
 
 def shared_loops(cfg: Config) -> set[int]:

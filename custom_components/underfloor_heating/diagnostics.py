@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from .const import UNKNOWN_PROBLEM_S
 from .decide import Guard, LoopState, Verdict
-from .model import Config
+from .model import Config, calibrated
 
 PROBLEM_KEYS = ("supply_cutoff", "supply_high", "supply_sensor", "valve_unknown", "pump_power_on",
                 "manual_hold", "manual_loops", "window_pause", "standby_loop", "calibration", "setup_override")
@@ -90,13 +90,12 @@ def evaluate(now: float, cfg: Config, supply: float | None, guard: Guard, valves
                 break
     if setup_override:
         out.append(Problem("setup_override", "info", "Setup is holding the loops",
-                           "Find the loops or Calibrate flow has loops open or closed for Setup. They go back when "
+                           "Calibrate flow has loops open or closed for Setup. They go back when "
                            "Setup is left, or on their own 30 min after its last step. Frost protection still applies."))
-    if s.calibrated_speed is None:
+    if not s.flow_one:
         out.append(Problem("calibration", "info", "Flow not calibrated yet",
-                           "Heat figures need the rotameter readings. Run Setup → Calibrate flow."))
-    elif s.calibrated_speed != s.pump_speed:
-        out.append(Problem("calibration", "info",
-                           f"Calibrated at pump speed {s.calibrated_speed}, now {s.pump_speed}",
-                           "Calibrate again so flow and heat estimates stay right."))
+                           "Heat figures need the rotameter readings. Run Calibrate flow."))
+    elif not calibrated(s):
+        out.append(Problem("calibration", "info", f"No flow reading at pump speed {s.pump_speed}",
+                           "Calibrate flow again, or set the speed the pump is really on in Settings → Manifold."))
     return sorted(out, key=lambda p: _ORDER[p.severity])

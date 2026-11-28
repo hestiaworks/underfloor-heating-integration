@@ -4,7 +4,7 @@
   const now = Date.now() / 1000;
   const loop = (n, name, valve, hold, rooms, extra = {}) => ({
     n, name, valve_type: "no", relay: `switch.under_floor_heating_relay_${n}`, rooms, valve, wanted: hold, reason: "Set by hand on this page",
-    rule: "manual", mode: "manual", hold, controllable: false, changed_at: now - 7200, flow: null, share: null, flow_alone: null, unknown_since: null, ...extra,
+    rule: "manual", mode: "manual", hold, controllable: false, changed_at: now - 7200, flow: null, share: null, unknown_since: null, ...extra,
   });
   const lr = { id: "living_room", name: "Living room", source: "rt", temperature: 21.4, target: 22, action: "idle" };
   const data = {
@@ -23,13 +23,13 @@
     boiler: { linked: true, flow: 41.2, flame: true, status: "S.04", status_label: "Heating: burner on" },
     floor_minimum: { flow: 42, sent: true }, links: { ebus_boiler: { entry_id: "b", version: "0.1.6" } },
     exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10, last: null, running: false },
-    setup: { step: 1 }, settings: { actuator_s: 180 }, isolated: null,
+    setup: { finished: [1, 2] }, settings: { actuator_s: 180 }, isolated: null, calibrated: true,
   };
   const config = {
-    loops: Object.fromEntries(data.loops.map((l) => [String(l.n), { n: l.n, name: l.name, relay: l.relay, valve_type: "no", rooms: l.rooms.map((r) => r.id), flow_alone: null, flow_all: null }])),
+    loops: Object.fromEntries(data.loops.map((l) => [String(l.n), { n: l.n, name: l.name, relay: l.relay, valve_type: "no", rooms: l.rooms.map((r) => r.id) }])),
     rooms: { living_room: { id: "living_room", name: "Living room", source: "rt", sensor: null, floor_sensor: null, surface_max: 27, order: [2, 1, 3, 4], most_open: 2, window_sensor: "binary_sensor.living_room_window" } },
     shared: {},
-    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, calibrated_speed: null, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
+    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, flow_one: {}, flow_all: {}, cal_loop: 1, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
     supply: "sensor.under_floor_heating_temperature_supply", ret: "sensor.under_floor_heating_temperature_return",
   };
   // A week of history: loops 1 and 6 open most days, the pump with them.
@@ -47,10 +47,10 @@
   };
   const pts = [];
   for (let t = t0 + 300; t <= t1; t += 300) { const h = new Date(t * 1000).getHours(); const on = h >= 5 && h < 13; pts.push({ t, sup: on ? 37.5 + Math.sin(t / 900) : 26 + Math.sin(t / 5000), ret: on ? 31 : 25.5, pump: on }); }
-  data.isolated = 5; data.isolated_since = now - 360;
+  data.isolated = 1; data.isolated_since = now - 360;
   data.rooms = data.rooms.concat([{ id: "entryway", name: "Entryway", source: "local", sensor: null }, { id: "toilet", name: "Toilet", source: "local", sensor: "sensor.hall_temperature", temperature: 19.8 }]);
   window.PREVIEW_DATA = data;
-  config.settings.calibrated_speed = 2;
+  config.settings.flow_one = { "1": 1.2, "2": 1.9 };
   window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config, "underfloor_heating/history": history,
     "underfloor_heating/chart": { start: t0, end: t1, step: 5, points: pts } };
   const st = (id, name, attrs = {}, state = "off") => [id, { entity_id: id, state, attributes: { friendly_name: name, ...attrs } }];

@@ -78,6 +78,7 @@ class UfhCoordinator:
         self.override: dict[int, bool] | None = None  # Setup: one loop open alone
         self.override_since: float | None = None
         self.override_until: float | None = None
+        self.pump_hold: bool | None = None  # Setup: the pump plug held on or off for calibration
         self.recent: dict[int, list[tuple[bool, float]]] = {}  # what we wrote lately, per loop
         self.opened_at: float | None = None
         self.all_closed_at: float | None = None
@@ -235,9 +236,15 @@ class UfhCoordinator:
         self.override_until = self.override_since + OVERRIDE_S
         await self.evaluate("setup open all")
 
+    async def hold_pump(self, on: bool | None) -> None:
+        """Setup: hold the pump plug on or off while loops are held; None gives it back."""
+        self.pump_hold = on if self.override is not None else None
+        await self.evaluate("setup pump")
+
     async def restore(self) -> None:
         self.override = None
         self.override_since = self.override_until = None
+        self.pump_hold = None
         await self.evaluate("setup restore")
 
     async def set_all_auto(self) -> None:
@@ -325,9 +332,10 @@ class UfhCoordinator:
         if self.override is not None and self.override_until is not None and now >= self.override_until:
             self.override = None
             self.override_since = self.override_until = None
+            self.pump_hold = None
             log_decision(hass, store, "Setup left open: loops back", "Nothing happened in Setup for 30 min")
         if self.override is not None and guard.state != "cut":
-            verdicts = {n: v if v.rule == "frost" else Verdict(self.override.get(n, False), "Setup · finding the loops", v.rule, v.surface_closed)
+            verdicts = {n: v if v.rule == "frost" else Verdict(self.override.get(n, False), "Setup · calibrating flow", v.rule, v.surface_closed)
                         for n, v in verdicts.items()}
         self.verdicts = verdicts
 
@@ -450,6 +458,8 @@ class UfhCoordinator:
         s = self.store.config.settings
         want = pump_wanted(self.valves, self.opened_at, self.all_closed_at, now, s.pump_start_s, s.pump_stop_s,
                            self.exercise is not None)
+        if self.pump_hold is not None and self.override is not None:
+            want = self.pump_hold
         if not s.pump_plug:
             self.pump_on = None
             return
@@ -493,7 +503,7 @@ class UfhCoordinator:
         open_loops = [n for n, v in self.valves.items() if v in ("open", "opening")]
         out = {}
         for n in open_loops:
-            f = loop_flow(self.store.config.loops[n], len(open_loops))
+            f = loop_flow(self.store.config.settings, len(open_loops), self.pump_on)
             if f is not None:
                 out[n] = f
         return out

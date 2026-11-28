@@ -7,8 +7,7 @@ from homeassistant.const import UnitOfPower, UnitOfTemperature
 
 from .const import DOMAIN
 from .entity import UfhEntity
-from .heat import loop_flow
-from .model import floor_minimum
+from .model import calibrated, floor_minimum
 
 
 async def async_setup_entry(hass, entry, add) -> None:
@@ -114,8 +113,7 @@ class Flow(UfhEntity, SensorEntity):
     @property
     def native_value(self):
         c = self.coordinator
-        loop = self.runtime.store.config.loops[self.n]
-        if loop.flow_alone is None:
+        if not calibrated(self.runtime.store.config.settings):
             return None
         if c.valves.get(self.n) not in ("open", "opening"):
             return 0

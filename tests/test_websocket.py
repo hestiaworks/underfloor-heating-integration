@@ -1,6 +1,9 @@
 """What the page asks for over the websocket."""
 
+from dataclasses import replace
 from datetime import date, timedelta
+
+from homeassistant.util import dt as dt_util
 
 from custom_components.underfloor_heating.const import DOMAIN
 from custom_components.underfloor_heating.stats import DayStats
@@ -45,7 +48,7 @@ def day(d, loop1, kwh):
 
 async def test_history_range_and_compare(hass, ufh, hass_ws_client):
     runtime = rt(hass, ufh)
-    today = date.today()
+    today = dt_util.now().date()  # Home Assistant's day, not the test machine's
     for i in range(0, 14):
         d = (today - timedelta(days=i)).isoformat()
         runtime.store.days[d] = day(d, 120.0 if i < 7 else 60.0, 20.0 if i < 7 else 10.0)
@@ -118,13 +121,40 @@ async def test_map_rooms(hass, ufh, hass_ws_client):
     assert cfg.rooms["toilet"].order == [5] and 5 in cfg.shared
 
 
-async def test_calibration_stored_with_speed(hass, ufh, hass_ws_client):
+async def test_calibration_stored_per_pump_speed(hass, ufh, hass_ws_client):
     client = await hass_ws_client(hass)
-    await ask(client, 1, "setup/calibrate", n=1, lpm=1.2)
-    await ask(client, 2, "setup/calibrate", n="all", lpm={"1": 0.9, "2": 1.0})
-    cfg = rt(hass, ufh).store.config
-    assert (cfg.loops[1].flow_alone, cfg.loops[1].flow_all, cfg.loops[2].flow_all) == (1.2, 0.9, 1.0)
-    assert cfg.settings.calibrated_speed == 2
+    await ask(client, 1, "setup/calibrate", part="one", speed=1, lpm=1.2, loop=3)
+    await ask(client, 2, "setup/calibrate", part="one", speed=0, lpm=0.3)
+    await ask(client, 3, "setup/calibrate", part="all", speed=1, lpm=0.8)
+    s = rt(hass, ufh).store.config.settings
+    assert s.flow_one == {"1": 1.2, "0": 0.3} and s.flow_all == {"1": 0.8} and s.cal_loop == 3
+    await fails(client, 4, "setup/calibrate", part="one", speed=4, lpm=1.0)
+
+
+async def test_setup_pump_hold_switches_the_plug_and_restore_releases_it(hass, ufh, house, hass_ws_client):
+    runtime = rt(hass, ufh)
+    hass.states.async_set("switch.manifold_pump_plug", "on")
+    runtime.store.config = replace(runtime.store.config,
+                                   settings=replace(runtime.store.config.settings, pump_plug="switch.manifold_pump_plug"))
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "setup/isolate", n=1)
+    await ask(client, 2, "setup/pump", on=False)
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.manifold_pump_plug").state == "off"
+    await ask(client, 3, "setup/restore")
+    assert runtime.coordinator.pump_hold is None
+
+
+async def test_setup_progress_is_kept(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "setup/finished", step=1)
+    await ask(client, 2, "setup/finished", step=3)
+    await ask(client, 3, "setup/finished", step=1)
+    assert rt(hass, ufh).store.setup["finished"] == [1, 3]
+    await ask(client, 4, "setup/finished", step=3, done=False)
+    assert rt(hass, ufh).store.setup["finished"] == [1]
+    await ask(client, 5, "setup/finish")
+    assert rt(hass, ufh).store.setup["finished"] == [1, 2, 3, 4]
 
 
 async def test_measure_actuator(hass, ufh, hass_ws_client, freezer):
@@ -149,7 +179,7 @@ async def test_link_calls_other_module(hass, ufh, hass_ws_client):
     hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
     client = await hass_ws_client(hass)
     await ask(client, 1, "link", domain="ebus_boiler")
-    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.2.5"}]
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.3.0"}]
     assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
 
 

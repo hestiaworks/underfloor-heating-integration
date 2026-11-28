@@ -13,7 +13,7 @@ def mapped() -> Config:
     loops = dict(cfg.loops)
     for n in (1, 2, 3, 4):
         loops[n] = replace(loops[n], rooms=["living_room"])
-    loops[5] = replace(loops[5], name="Hall/Study/Store", rooms=["entryway", "toilet", "utility"], flow_alone=1.3, flow_all=1.1)
+    loops[5] = replace(loops[5], name="Hall/Study/Store", rooms=["entryway", "toilet", "utility"])
     loops[6] = replace(loops[6], rooms=["bathroom"])
     rooms = {
         "living_room": Room("living_room", "Living room", "rt", None, None, 27, [2, 1, 3, 4], 2),
@@ -22,7 +22,8 @@ def mapped() -> Config:
         "utility": Room("utility", "Utility room", "local", None, None, 27, [5], 1),
         "bathroom": Room("bathroom", "Bathroom", "local", None, "sensor.bath_floor", 29, [6], 1),
     }
-    return replace(cfg, loops=loops, rooms=rooms, shared={5: Shared(5, "chosen", "entryway", "toilet", 1.5)})
+    settings = replace(cfg.settings, flow_one={"2": 1.9, "0": 0.3}, flow_all={"2": 1.3})
+    return replace(cfg, loops=loops, rooms=rooms, settings=settings, shared={5: Shared(5, "chosen", "entryway", "toilet", 1.5)})
 
 
 def test_defaults():
@@ -61,10 +62,11 @@ def test_unknown_keys_ignored():
     d["something_new"] = 1
     d["settings"]["future_field"] = True
     del d["settings"]["rotate"]
-    del d["loops"]["2"]["flow_all"]
+    d["loops"]["2"]["flow_all"] = 1.0  # per-loop readings from 0.2.x are dropped
+    del d["settings"]["flow_all"]
     cfg = Config.from_dict(d)
     assert cfg.settings.rotate is False
-    assert cfg.loops[2].flow_all is None
+    assert cfg.settings.flow_all == {} and cfg.settings.flow_one == {"2": 1.9, "0": 0.3}
     assert cfg.rooms["toilet"].sensor == "sensor.hall_temperature"
 
 

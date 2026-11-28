@@ -17,7 +17,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MIN_VERSIONS, MODULE_NAMES, SIGNAL_UPDATE
 from .history import chart_for_period, local_range
-from .model import Config, Room, Settings, Shared, default_surface, floor_minimum, shared_loops
+from .model import Config, Room, Settings, Shared, calibrated, default_surface, floor_minimum, shared_loops
 from .rooms import shared_wants
 from .services import own_version, unlink
 from .store import Link
@@ -100,7 +100,7 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
             "reason": None if v is None else v.reason, "rule": None if v is None else v.rule,
             "mode": st.mode if st else "manual", "hold": st.hold if st else None,
             "controllable": bool(c.controllable.get(n)), "changed_at": st.changed_at if st else None,
-            "flow": flows.get(n), "share": shares.get(n), "flow_alone": loop.flow_alone,
+            "flow": flows.get(n), "share": shares.get(n),
             "unknown_since": c.unknown_since.get(n),
         })
     boiler: dict[str, Any] = {"linked": "ebus_boiler" in store.links}
@@ -128,6 +128,7 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
         "exercise": {**ex, "last": store.exercise_last, "running": c.exercise is not None},
         "setup": {k: v for k, v in store.setup.items() if k != "hardware_from_flow"},
         "settings": asdict(s),
+        "calibrated": calibrated(s),
         "isolated": ("all" if c.override and all(c.override.values())
                      else next((n for n, o in (c.override or {}).items() if o), None)),
         "isolated_since": c.override_since,
@@ -395,11 +396,29 @@ async def ws_restore(hass, connection, msg) -> None:
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/step", vol.Required("step"): int})
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/pump",
+                                  vol.Required("on"): vol.Any(bool, None)})
 @websocket_api.async_response
-async def ws_step(hass, connection, msg) -> None:
+async def ws_pump(hass, connection, msg) -> None:
+    await _runtime(hass).coordinator.hold_pump(msg["on"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/finished",
+                                  vol.Required("step"): vol.All(int, vol.Range(1, 4)),
+                                  vol.Optional("done", default=True): bool})
+@websocket_api.async_response
+async def ws_finished(hass, connection, msg) -> None:
+    """Setup remembers finished steps, so it reopens at the next one and hides once all are done."""
     store = _runtime(hass).store
-    store.setup["step"] = msg["step"]
+    steps = set(store.setup.get("finished") or [])
+    if msg["done"]:
+        steps.add(msg["step"])
+    else:
+        steps.discard(msg["step"])
+    store.setup["finished"] = sorted(steps)
+    store.setup.pop("step", None)
     await store.async_save_now()
     connection.send_result(msg["id"])
 
@@ -410,6 +429,7 @@ async def ws_step(hass, connection, msg) -> None:
 async def ws_finish(hass, connection, msg) -> None:
     runtime = _runtime(hass)
     runtime.store.setup["done"] = True
+    runtime.store.setup["finished"] = [1, 2, 3, 4]
     await runtime.coordinator.restore()
     await runtime.store.async_save_now()
     connection.send_result(msg["id"])
@@ -480,25 +500,19 @@ async def ws_map(hass, connection, msg) -> None:
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/setup/calibrate",
-                                  vol.Required("n"): vol.Any(vol.All(int, vol.Range(1, 6)), "all"),
-                                  vol.Required("lpm"): vol.Any(vol.Coerce(float), {str: vol.Coerce(float)})})
+                                  vol.Required("part"): vol.In(["one", "all"]),
+                                  vol.Required("speed"): vol.All(int, vol.Range(0, 3)),
+                                  vol.Required("lpm"): vol.All(vol.Coerce(float), vol.Range(0, 100)),
+                                  vol.Optional("loop"): vol.All(int, vol.Range(1, 6))})
 @websocket_api.async_response
 async def ws_calibrate(hass, connection, msg) -> None:
+    """One rotameter reading: one loop or all six open, at a pump speed (0 = pump off)."""
     cfg = _runtime(hass).store.config
-    loops = dict(cfg.loops)
-    if msg["n"] == "all":
-        if not isinstance(msg["lpm"], dict):
-            connection.send_error(msg["id"], "invalid", "All-open readings are one value per loop")
-            return
-        for key, value in msg["lpm"].items():
-            loops[int(key)] = replace(loops[int(key)], flow_all=value)
-    else:
-        if isinstance(msg["lpm"], dict):
-            connection.send_error(msg["id"], "invalid", "One reading for one loop")
-            return
-        loops[msg["n"]] = replace(loops[msg["n"]], flow_alone=msg["lpm"])
-    settings = replace(cfg.settings, calibrated_speed=cfg.settings.pump_speed)
-    await _save_config(hass, replace(cfg, loops=loops, settings=settings))
+    s = cfg.settings
+    key = "flow_one" if msg["part"] == "one" else "flow_all"
+    table = {**getattr(s, key), str(msg["speed"]): msg["lpm"]}
+    settings = replace(s, **{key: table}, cal_loop=msg.get("loop", s.cal_loop))
+    await _save_config(hass, replace(cfg, settings=settings))
     connection.send_result(msg["id"])
 
 
@@ -573,6 +587,6 @@ async def ws_unlink(hass, connection, msg) -> None:
 @callback
 def async_register(hass: HomeAssistant) -> None:
     for command in (ws_subscribe, ws_history, ws_chart, ws_settings_get, ws_settings_save, ws_loop_set, ws_all_auto,
-                    ws_isolate, ws_open_all, ws_restore, ws_step, ws_finish, ws_measure_start, ws_measure_done, ws_room_add,
+                    ws_isolate, ws_open_all, ws_restore, ws_pump, ws_finished, ws_finish, ws_measure_start, ws_measure_done, ws_room_add,
                     ws_map, ws_calibrate, ws_exercise, ws_pump_power_on, ws_link, ws_unlink):
         websocket_api.async_register_command(hass, command)
