@@ -216,3 +216,88 @@ async def test_window_sensor_pauses_a_room_loop(hass, house, freezer):
         await advance(hass, freezer, 1)
         await c.set_demand(demand())
     assert house.relay(6) == "on"  # paused 15 min after the window opened
+
+
+async def test_floor_asks_the_worked_out_temperature_and_resends_when_it_changes(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    calls = boiler(hass, runtime)
+    runtime.store.ask = {"decision": {"flow": 44, "state": "worked_out", "chosen": 44, "best": 36.6}}
+    await runtime.coordinator.evaluate("test")
+    assert calls[-1][1]["flow"] == 44
+    runtime.store.ask["decision"]["flow"] = 45
+    n = len(calls)
+    await runtime.coordinator.evaluate("worked out again")  # sooner than the 60 s renewal
+    assert len(calls) == n + 1 and calls[-1][1]["flow"] == 45
+
+
+async def test_fixed_mode_asks_the_fixed_value(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    calls = boiler(hass, runtime)
+    s = runtime.store.config.settings
+    runtime.store.ask = {"decision": {"flow": 44, "state": "worked_out", "chosen": 44, "best": 36.6}}
+    runtime.store.config = replace(runtime.store.config, settings=replace(s, ask_mode="fixed", ask_fixed=47))
+    await runtime.coordinator.evaluate("test")
+    assert calls[-1][1]["flow"] == 47
+    runtime.store.config = replace(runtime.store.config, settings=replace(s, ask_mode="fixed", ask_fixed=None))
+    await runtime.coordinator.evaluate("test")
+    assert calls[-1][1]["flow"] == 42  # mixing 38 + margin 4
+
+
+async def test_check_steps_through_its_plan_while_a_loop_is_open(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    calls = boiler(hass, runtime)
+    c = runtime.coordinator
+    await c.start_check()
+    assert c.ask_check["plan"] == [39, 40, 42, 44, 46]
+    assert calls[-1][1]["flow"] == 39
+    await advance(hass, freezer, 31)
+    assert calls[-1][1]["flow"] == 40
+    for loop in (1, 5, 6):  # every loop closed: the check waits
+        await c.set_loop(loop, "closed")
+    await advance(hass, freezer, 45)
+    assert c.ask_check["i"] == 1
+    for loop in (1, 5, 6):
+        await c.set_loop(loop, "open")
+    await advance(hass, freezer, 130)
+    assert c.ask_check is None  # done: worked out again
+    assert runtime.store.ask["computed_at"] is not None
+
+
+async def test_stopping_a_check_goes_back_to_the_worked_out_value(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    calls = boiler(hass, runtime)
+    runtime.store.ask = {"decision": {"flow": 44, "state": "worked_out", "chosen": 44, "best": 36.6}}
+    await runtime.coordinator.start_check()
+    assert calls[-1][1]["flow"] == 40
+    await runtime.coordinator.stop_check()
+    assert calls[-1][1]["flow"] == 44
+
+
+async def test_worked_out_with_no_recorder_keeps_the_starting_point(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    await runtime.coordinator.work_out_ask()
+    assert runtime.store.ask["decision"]["state"] == "collecting"
+    assert runtime.store.ask["decision"]["flow"] == 42
+    assert runtime.coordinator.asked_flow() == 42
+
+
+async def test_check_refused_in_fixed_mode_and_not_restarted(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, ask_mode="fixed"))
+    assert await c.start_check() is False and c.ask_check is None
+    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, ask_mode="auto"))
+    assert await c.start_check() is True
+    c.ask_check["i"] = 2
+    assert await c.start_check() is False and c.ask_check["i"] == 2
+
+
+async def test_no_work_after_unload(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    calls = boiler(hass, runtime)
+    await hass.config_entries.async_unload(ufh.entry_id)
+    await hass.async_block_till_done()
+    n = len(calls)
+    await runtime.coordinator.evaluate("late")
+    await runtime.coordinator.work_out_ask()
+    assert len(calls) == n

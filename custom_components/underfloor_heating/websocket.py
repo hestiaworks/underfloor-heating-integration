@@ -17,7 +17,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MIN_VERSIONS, MODULE_NAMES, SIGNAL_UPDATE
 from .history import chart_for_period, local_range
-from .model import Config, Room, Settings, Shared, calibrated, default_surface, floor_minimum, shared_loops
+from .model import Config, Room, Settings, Shared, calibrated, default_surface, fixed_ask, floor_minimum, shared_loops
 from .rooms import shared_wants
 from .services import own_version, unlink
 from .store import Link
@@ -69,6 +69,20 @@ def room_info(hass: HomeAssistant, cfg: Config, linked: bool) -> dict[str, dict]
                     "target": None, "action": None, "surface_max": room.surface_max,
                     "floor_sensor": room.floor_sensor}
     return out
+
+
+def ask_payload(store, c) -> dict[str, Any]:
+    s = store.config.settings
+    decision = store.ask.get("decision") or {}
+    return {
+        "mode": s.ask_mode, "flow": c.asked_flow(), "state": "fixed" if s.ask_mode == "fixed" else
+        ("checking" if c.ask_check is not None else decision.get("state", "collecting")),
+        "worked": decision.get("state", "collecting"), "chosen": decision.get("chosen"), "best": decision.get("best"),
+        "levels": store.ask.get("levels") or [], "computed_at": store.ask.get("computed_at"),
+        "start": store.ask.get("start"), "since": store.ask.get("since"),
+        "days": s.ask_days, "max": s.ask_max, "fixed": fixed_ask(s), "starting": floor_minimum(s),
+        "mixing": s.mixing, "check": c.check_info(),
+    }
 
 
 def now_payload(hass: HomeAssistant) -> dict[str, Any]:
@@ -123,7 +137,8 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
         "problems": [asdict(p) for p in c.problems],
         "loops": loops, "shared": shared, "rooms": list(rooms.values()),
         "boiler": boiler,
-        "floor_minimum": {"flow": floor_minimum(s), "sent": c.request_at is not None},
+        "floor_minimum": {"flow": c.asked_flow(), "sent": c.request_at is not None},
+        "ask": ask_payload(store, c),
         "links": {d: asdict(link) for d, link in store.links.items()},
         "exercise": {**ex, "last": store.exercise_last, "running": c.exercise is not None},
         "setup": {k: v for k, v in store.setup.items() if k != "hardware_from_flow"},
@@ -286,6 +301,15 @@ def _validate(raw: dict) -> Config:
         _entity(room.floor_sensor, f"{room.name}'s floor sensor", optional=True)
         _entity(room.sensor, f"{room.name}'s sensor", optional=True)
         _entity(room.window_sensor, f"{room.name}'s window sensor", optional=True)
+    if s.ask_mode not in ("auto", "fixed"):
+        raise vol.Invalid("How to decide must be Automatic or Fixed")
+    if isinstance(s.ask_days, bool) or not isinstance(s.ask_days, int) or not 1 <= s.ask_days <= 10:
+        raise vol.Invalid("Use data from the last 1–10 days")
+    if not s.mixing + 1 <= s.ask_max <= 75:
+        raise vol.Invalid(f"The ceiling must be between the mixing valve + 1 ({s.mixing + 1:g} °C) and 75 °C")
+    if s.ask_mode == "fixed" and s.ask_fixed is not None and (isinstance(s.ask_fixed, bool) or not isinstance(s.ask_fixed, (int, float))
+                                    or not s.mixing <= s.ask_fixed <= s.ask_max):
+        raise vol.Invalid(f"The fixed temperature must be between the mixing valve ({s.mixing:g} °C) and the ceiling")
     if not 1 <= s.floor_margin <= 10:
         raise vol.Invalid("The margin above the mixing valve must be 1–10 °C")
     if not s.guard_warn > s.mixing:
@@ -324,6 +348,36 @@ def normalize_rooms(cfg: Config, known: dict[str, dict]) -> Config:
 
 
 @websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/ask/check", vol.Required("start"): bool})
+@websocket_api.async_response
+async def ws_ask_check(hass, connection, msg) -> None:
+    c = _runtime(hass).coordinator
+    if msg["start"]:
+        if not await c.start_check():
+            connection.send_error(msg["id"], "not_now", "A check runs only in Automatic mode, one at a time")
+            return
+    else:
+        await c.stop_check()
+    connection.send_result(msg["id"], {"check": c.check_info()})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/ask/chart",
+                                  vol.Required("hours"): vol.In([6, 24, 72])})
+@websocket_api.async_response
+async def ws_ask_chart(hass, connection, msg) -> None:
+    """Supply, return and what the boiler was asked, over the last hours."""
+    runtime = _runtime(hass)
+    cfg = runtime.store.config
+    end = dt_util.now().replace(second=0, microsecond=0)
+    start = end - timedelta(hours=msg["hours"])
+    ids = {"sup": cfg.supply, "ret": cfg.ret, "ask": runtime.coordinator._ask_ids().get("asked")}
+    points, step = await chart_for_period(hass, ids, start, end)
+    connection.send_result(msg["id"], {"start": start.timestamp(), "end": end.timestamp(), "step": step,
+                                       "points": points})
+
+
+@websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/settings/get"})
 @callback
 def ws_settings_get(hass, connection, msg) -> None:
@@ -332,9 +386,17 @@ def ws_settings_get(hass, connection, msg) -> None:
 
 async def _save_config(hass, cfg: Config) -> None:
     runtime = _runtime(hass)
+    old = runtime.store.config.settings
+    new = cfg.settings
     runtime.store.config = cfg
+    if (old.mixing, old.pump_speed) != (new.mixing, new.pump_speed):
+        # The old floor water no longer says anything about the new setting.
+        runtime.store.ask["since"] = dt_util.utcnow().timestamp()
     await runtime.store.async_save_now()
     runtime.coordinator.config_changed()
+    if ((old.mixing, old.pump_speed, old.ask_days, old.ask_max, old.floor_margin, old.ask_mode)
+            != (new.mixing, new.pump_speed, new.ask_days, new.ask_max, new.floor_margin, new.ask_mode)):
+        runtime.coordinator.background(runtime.coordinator.work_out_ask(), "work out the floor request")
 
 
 @websocket_api.require_admin
@@ -586,7 +648,7 @@ async def ws_unlink(hass, connection, msg) -> None:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_subscribe, ws_history, ws_chart, ws_settings_get, ws_settings_save, ws_loop_set, ws_all_auto,
+    for command in (ws_subscribe, ws_history, ws_chart, ws_ask_check, ws_ask_chart, ws_settings_get, ws_settings_save, ws_loop_set, ws_all_auto,
                     ws_isolate, ws_open_all, ws_restore, ws_pump, ws_finished, ws_finish, ws_measure_start, ws_measure_done, ws_room_add,
                     ws_map, ws_calibrate, ws_exercise, ws_pump_power_on, ws_link, ws_unlink):
         websocket_api.async_register_command(hass, command)

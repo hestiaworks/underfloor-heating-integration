@@ -29,7 +29,7 @@
     loops: Object.fromEntries(data.loops.map((l) => [String(l.n), { n: l.n, name: l.name, relay: l.relay, valve_type: "no", rooms: l.rooms.map((r) => r.id) }])),
     rooms: { living_room: { id: "living_room", name: "Living room", source: "rt", sensor: null, floor_sensor: null, surface_max: 27, order: [2, 1, 3, 4], most_open: 2, window_sensor: "binary_sensor.living_room_window" } },
     shared: {},
-    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, flow_one: {}, flow_all: {}, cal_loop: 1, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
+    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, flow_one: {}, flow_all: {}, cal_loop: 1, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, floor_margin: 4, ask_mode: "auto", ask_fixed: null, ask_days: 3, ask_max: 55, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
     supply: "sensor.under_floor_heating_temperature_supply", ret: "sensor.under_floor_heating_temperature_return",
   };
   // A week of history: loops 1 and 6 open most days, the pump with them.
@@ -49,10 +49,18 @@
   for (let t = t0 + 300; t <= t1; t += 300) { const h = new Date(t * 1000).getHours(); const on = h >= 5 && h < 13; pts.push({ t, sup: on ? 37.5 + Math.sin(t / 900) : 26 + Math.sin(t / 5000), ret: on ? 31 : 25.5, pump: on }); }
   data.isolated = 1; data.isolated_since = now - 360;
   data.rooms = data.rooms.concat([{ id: "entryway", name: "Entryway", source: "local", sensor: null }, { id: "toilet", name: "Toilet", source: "local", sensor: "sensor.hall_temperature", temperature: 19.8 }]);
+  // How warm the floor asks the boiler: four temperatures seen, 42 chosen.
+  const lv = [{ asked: 40, supply: 35.2, hours: 3 }, { asked: 42, supply: 36.4, hours: 9 }, { asked: 44, supply: 36.6, hours: 4 }, { asked: 46, supply: 36.7, hours: 2.5 }];
+  data.ask = { mode: "auto", flow: 42, state: "worked_out", worked: "worked_out", chosen: 42, best: 36.7, levels: lv, computed_at: now - 3 * 3600,
+    start: now - 3 * 86400, since: null, days: 3, max: 55, fixed: 42, starting: 42, mixing: 38, check: null };
+  const askAt = (t) => { const h = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60; return h >= 6.5 && h < 8 ? 46 : h >= 17 && h < 22 ? 44 : 42; };
+  const apts = [];
+  for (let t = Math.floor((now - 86400) / 60) * 60; t <= now; t += 60) { const a = askAt(t), i = t / 60; const sup = Math.min(36.7, 30.6 + (a - 32) * 0.58) - 0.6 + 0.5 * Math.sin(i * 1.9) + 0.25 * Math.sin(i * 0.37); apts.push({ t, sup: Math.round(sup * 10) / 10, ret: Math.round((sup - 4.6) * 10) / 10, ask: a, pump: false }); }
   window.PREVIEW_DATA = data;
   config.settings.flow_one = { "1": 1.2, "2": 1.9 };
   window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config, "underfloor_heating/history": history,
-    "underfloor_heating/chart": { start: t0, end: t1, step: 5, points: pts } };
+    "underfloor_heating/chart": { start: t0, end: t1, step: 5, points: pts },
+    "underfloor_heating/ask/chart": { start: Math.floor((now - 86400) / 60) * 60, end: Math.floor(now / 60) * 60, step: 1, points: apts } };
   const st = (id, name, attrs = {}, state = "off") => [id, { entity_id: id, state, attributes: { friendly_name: name, ...attrs } }];
   const states = Object.fromEntries([
     ...[1, 2, 3, 4, 5, 6].map((n) => st(`switch.under_floor_heating_relay_${n}`, `Under Floor Heating Relay_${n}`)),

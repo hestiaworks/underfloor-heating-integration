@@ -179,7 +179,7 @@ async def test_link_calls_other_module(hass, ufh, hass_ws_client):
     hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
     client = await hass_ws_client(hass)
     await ask(client, 1, "link", domain="ebus_boiler")
-    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.3.2"}]
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.4.0"}]
     assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
 
 
@@ -225,3 +225,60 @@ async def test_floor_margin_validated(hass, ufh, hass_ws_client):
     cfg["settings"]["floor_margin"] = 3
     saved = await ask(client, 3, "settings/save", config=cfg)
     assert saved["settings"]["floor_margin"] == 3
+
+
+async def test_payload_says_what_the_floor_asks_and_why(hass, ufh, hass_ws_client):
+    runtime = rt(hass, ufh)
+    runtime.store.ask = {"levels": [{"asked": 42, "supply": 36.4, "hours": 9.0}],
+                         "decision": {"flow": 42, "state": "collecting", "chosen": None, "best": 36.4},
+                         "computed_at": 1.0, "start": 0.0}
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "underfloor_heating/subscribe"})
+    assert (await client.receive_json())["success"]
+    ask = (await client.receive_json())["event"]["ask"]
+    assert ask["mode"] == "auto" and ask["flow"] == 42 and ask["state"] == "collecting"
+    assert ask["levels"] == [{"asked": 42, "supply": 36.4, "hours": 9.0}]
+    assert ask["check"] is None and ask["days"] == 3 and ask["max"] == 55
+
+
+async def test_check_start_and_stop(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await ask(client, 1, "ask/check", start=True)
+    assert rt(hass, ufh).coordinator.ask_check["plan"] == [39, 40, 42, 44, 46]
+    await ask(client, 2, "ask/check", start=False)
+    assert rt(hass, ufh).coordinator.ask_check is None
+
+
+async def test_ask_chart_has_supply_return_and_asked(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    r = await ask(client, 1, "ask/chart", hours=24)
+    assert r["step"] == 1 and r["points"] == [] and r["end"] - r["start"] == 24 * 3600
+    await fails(client, 2, "ask/chart", hours=5)
+
+
+async def test_ask_settings_validated(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    for i, (field, bad, word) in enumerate((("ask_mode", "guess", "Automatic"), ("ask_days", 0, "days"),
+                                            ("ask_max", 38, "ceiling"), ("ask_fixed", 99, "fixed"))):
+        broken = {**cfg, "settings": {**cfg["settings"], field: bad, **({"ask_mode": "fixed"} if field == "ask_fixed" else {})}}
+        err = await fails(client, 2 + i, "settings/save", config=broken)
+        assert word.lower() in err["message"].lower(), err
+
+
+async def test_changing_the_mixing_valve_starts_the_data_afresh(hass, ufh, hass_ws_client):
+    runtime = rt(hass, ufh)
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    await ask(client, 2, "settings/save", config={**cfg, "settings": {**cfg["settings"], "ask_days": 5}})
+    assert not runtime.store.ask.get("since")
+    await ask(client, 3, "settings/save", config={**cfg, "settings": {**cfg["settings"], "mixing": 36,
+                                                                    "guard_warn": 41, "guard_cut": 46}})
+    assert runtime.store.ask["since"] > 0
+
+
+async def test_stale_fixed_value_does_not_block_automatic(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    st = {**cfg["settings"], "ask_mode": "auto", "ask_fixed": 30}
+    await ask(client, 2, "settings/save", config={**cfg, "settings": st})

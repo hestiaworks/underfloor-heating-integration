@@ -58,6 +58,7 @@ class UfhStore:
         self.setup: dict[str, Any] = {}
         self.last_opened: dict[int, float] = {}
         self.exercise_last: float | None = None
+        self.ask: dict[str, Any] = {}  # since, levels, decision, computed_at: how warm the floor asks
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -78,6 +79,7 @@ class UfhStore:
         self.setup = dict(data.get("setup") or {})
         self.last_opened = {int(k): v for k, v in (data.get("last_opened") or {}).items()}
         self.exercise_last = data.get("exercise_last")
+        self.ask = dict(data.get("ask") or {})
 
     def _data(self) -> dict[str, Any]:
         return {
@@ -94,6 +96,7 @@ class UfhStore:
             "setup": self.setup,
             "last_opened": {str(n): t for n, t in self.last_opened.items()},
             "exercise_last": self.exercise_last,
+            "ask": self.ask,
         }
 
     async def async_save_now(self) -> None:

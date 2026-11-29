@@ -64,10 +64,30 @@ async def chart_for_period(hass: HomeAssistant, ids: dict[str, str | None], star
             nums = [v for v in vals.get(key, []) if isinstance(v, float)]
             return round(sum(nums) / len(nums), 1) if nums else None
         if any(vals.values()):
-            points.append({"t": t_end, "sup": mean("sup"), "ret": mean("ret"),
-                           "pump": any(v is True for v in vals.get("pump", []))})
+            point = {"t": t_end, **{k: mean(k) for k in series if k != "pump"}}
+            point.setdefault("sup", None)
+            point.setdefault("ret", None)
+            point["pump"] = any(v is True for v in vals.get("pump", []))
+            points.append(point)
         t = t_end
     return points, step
+
+
+async def raw_series(hass: HomeAssistant, ids: dict[str, str], start: datetime, end: datetime
+                     ) -> dict[str, list[tuple[float, str]]]:
+    """Recorded states per key, as (timestamp, state), starting with the state at `start`."""
+    if "recorder" not in hass.config.components:
+        return {}
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.history import state_changes_during_period
+
+    out: dict[str, list[tuple[float, str]]] = {}
+    for key, entity_id in ids.items():
+        changes = await get_instance(hass).async_add_executor_job(
+            state_changes_during_period, hass, start, end, entity_id, True, False, None, True)
+        out[key] = [(max(st.last_updated.timestamp(), start.timestamp()), st.state)
+                    for st in changes.get(entity_id, [])]
+    return out
 
 
 def local_range(first, last) -> tuple[datetime, datetime]:

@@ -80,7 +80,12 @@ class Settings:
     flow_all: dict = field(default_factory=dict)  # all six open
     cal_loop: int = 1  # the rotameter read during calibration
     mixing: float = MIXING
-    floor_margin: float = FLOOR_MARGIN  # the boiler gets at least mixing + this while a loop is open
+    floor_margin: float = FLOOR_MARGIN  # the starting point: mixing + this, until there is data
+    # How warm the floor asks the boiler to be (see asking.py):
+    ask_mode: str = "auto"  # "auto": worked out from recorded data; "fixed": ask_fixed
+    ask_fixed: float | None = None  # None = mixing + floor_margin
+    ask_days: int = 3
+    ask_max: float = 55
     guard_warn: float = MIXING + GUARD_WARN_MARGIN
     guard_cut: float = MIXING + GUARD_CUT_MARGIN
     add_below: float = ADD_BELOW
@@ -155,7 +160,12 @@ def shared_loops(cfg: Config) -> set[int]:
 
 
 def floor_minimum(s: Settings) -> float:
+    """The starting point: what the floor asks before there is data, and the fixed value's default."""
     return s.mixing + s.floor_margin
+
+
+def fixed_ask(s: Settings) -> float:
+    return s.ask_fixed if s.ask_fixed is not None else floor_minimum(s)
 
 
 def guard_defaults(mixing: float) -> tuple[float, float]:

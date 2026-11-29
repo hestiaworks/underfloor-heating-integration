@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import timedelta
 from typing import Any
 
@@ -22,11 +22,18 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.util import dt as dt_util
 
 from . import diagnostics, rooms as room_logic
+from .asking import CHECK_STEP_S, any_open, check_plan, decide as work_out, flags, levels_from, numbers
 from .const import (
+    DOMAIN,
     FLOOR_LABEL,
     FLOOR_SOURCE,
     GUARD_RECOVER_S,
@@ -38,7 +45,8 @@ from .const import (
 from .decide import Demand, Guard, Inputs, LoopState, Verdict, controllable, decide, next_guard
 from .decisions import log_decision
 from .heat import heat_kw, loop_flow, shares
-from .model import floor_minimum
+from .history import raw_series
+from .model import fixed_ask, floor_minimum
 from .pump import pump_wanted
 from .stats import DayStats, accumulate
 from .store import UfhStore
@@ -84,11 +92,14 @@ class UfhCoordinator:
         self.all_closed_at: float | None = None
         self.pump_on: bool | None = None
         self.request_at: float | None = None
+        self.request_flow: float | None = None
+        self.ask_check: dict[str, Any] | None = None  # Check now: plan, step, time held at this step
         self.last_acc: float | None = None
         self.supply: float | None = None
         self.ret: float | None = None
         self.heating_season = True
         self._lock = asyncio.Lock()
+        self._stopped = False
         self._unsubs: list = []
         self._watch: list = []
 
@@ -107,9 +118,12 @@ class UfhCoordinator:
             self.tracks[n] = ValveTrack(st.open if relay is not None else None, None, None)
         self._watch_entities()
         self._unsubs.append(async_track_time_interval(self.hass, self._tick, TICK))
+        self._unsubs.append(async_track_time_change(self.hass, self._ask_daily, hour=12, minute=0, second=0))
+        self._unsubs.append(async_call_later(self.hass, 30, self._ask_soon))
         await self.evaluate("start")
 
     async def async_stop(self) -> None:
+        self._stopped = True
         for unsub in self._unsubs + self._watch:
             unsub()
         self._unsubs, self._watch = [], []
@@ -282,6 +296,8 @@ class UfhCoordinator:
     # ---- the pass -----------------------------------------------------------
 
     async def evaluate(self, reason: str) -> None:
+        if self._stopped:
+            return
         async with self._lock:
             try:
                 await self._evaluate()
@@ -475,23 +491,153 @@ class UfhCoordinator:
             return
         self.pump_on = want
 
+    # ---- how warm the floor asks the boiler to be (asking.py) -------------
+
+    def asked_flow(self) -> float:
+        s = self.store.config.settings
+        if s.ask_mode == "fixed":
+            return fixed_ask(s)
+        if self.ask_check is not None:
+            return self.ask_check["plan"][self.ask_check["i"]]
+        decision = self.store.ask.get("decision")
+        if decision:
+            return decision["flow"]
+        return min(max(floor_minimum(s), s.mixing + 1), s.ask_max)
+
+    @callback
+    def _ask_soon(self, _now=None) -> None:
+        self.background(self.work_out_ask(), "work out the floor request")
+
+    @callback
+    def background(self, coro, name: str) -> None:
+        """Cancelled when the entry unloads, so nothing runs on a stopped coordinator."""
+        if self._stopped:
+            coro.close()
+            return
+        self.entry.async_create_background_task(self.hass, coro, f"underfloor_heating {name}")
+
+    async def _ask_daily(self, _now) -> None:
+        await self.work_out_ask()
+
+    def _ask_ids(self) -> dict[str, str]:
+        cfg = self.store.config
+        ids = {"supply": cfg.supply}
+        if cfg.settings.pump_plug:
+            ids["pump"] = cfg.settings.pump_plug
+        for entry in er.async_get(self.hass).entities.values():
+            if entry.platform == "ebus_boiler" and entry.unique_id.endswith("_flow_request"):
+                ids["asked"] = entry.entity_id
+            elif entry.platform == DOMAIN and entry.config_entry_id == self.entry.entry_id:
+                for n in cfg.loops:
+                    if entry.unique_id == f"{self.entry.entry_id}_loop_{n}_valve":
+                        ids[f"v{n}"] = entry.entity_id
+        return ids
+
+    async def work_out_ask(self) -> None:
+        """Average the floor water per temperature the boiler was asked, and choose."""
+        if self._stopped:
+            return
+        s = self.store.config.settings
+        now = self._now()
+        start = max(now - s.ask_days * 86400, self.store.ask.get("since") or 0)
+        levels = []
+        ids = self._ask_ids()
+        if "asked" in ids:
+            try:
+                raw = await raw_series(self.hass, ids, dt_util.utc_from_timestamp(start), dt_util.utc_from_timestamp(now))
+            except Exception as err:  # the recorder may be busy or still starting
+                _LOGGER.warning("Could not read the recorder to work out the floor's request: %s", err)
+                raw = {}
+            if raw:
+                levels = levels_from(numbers(raw.get("asked", [])), numbers(raw.get("supply", [])),
+                                     any_open([raw.get(f"v{n}", []) for n in sorted(self.store.config.loops)]),
+                                     flags(raw["pump"]) if "pump" in raw else None, start, now)
+        if self._stopped:
+            return
+        old = (self.store.ask.get("decision") or {}).get("flow")
+        decision = work_out(levels, s.mixing, floor_minimum(s), s.ask_max, previous=old)
+        self.store.ask.update({"levels": [asdict(lv) for lv in levels], "decision": asdict(decision),
+                               "computed_at": now, "start": start})
+        if old != decision.flow and s.ask_mode == "auto" and self.ask_check is None:
+            log_decision(self.hass, self.store, f"Floor asks the boiler for {decision.flow:g} °C",
+                         {"worked_out": "Lowest temperature that gives the warmest floor water",
+                          "rising": "Floor water still getting warmer at the highest temperature seen",
+                          "collecting": "Not enough data yet: the starting point",
+                          "valve_limit": "The mixing valve is the limit"}[decision.state])
+        self.store.schedule_save()
+        await self.evaluate("floor request worked out")
+
+    async def start_check(self) -> bool:
+        s = self.store.config.settings
+        if s.ask_mode == "fixed" or self.ask_check is not None:
+            return False
+        now = self._now()
+        plan = check_plan(self.asked_flow(), s.mixing, s.ask_max)
+        self.ask_check = {"plan": plan, "i": 0, "held": 0.0, "last": now, "started": now}
+        log_decision(self.hass, self.store, "Check started",
+                     f"Asking {', '.join(f'{v:g}' for v in plan)} °C in turn, {CHECK_STEP_S // 60} min each")
+        await self.evaluate("check started")
+        return True
+
+    async def stop_check(self, finished: bool = False) -> None:
+        if self.ask_check is None:
+            return
+        self.ask_check = None
+        log_decision(self.hass, self.store, "Check finished" if finished else "Check stopped",
+                     "Working the temperature out again" if finished else "Back to the worked-out temperature")
+        if finished:
+            await self.work_out_ask()
+        else:
+            await self.evaluate("check stopped")
+
+    def _advance_check(self, now: float) -> None:
+        c = self.ask_check
+        if c is None:
+            return
+        dt = min(max(now - c["last"], 0), 120)
+        c["last"] = now
+        if any(v == "open" for v in self.valves.values()):
+            c["held"] += dt
+        if c["held"] >= CHECK_STEP_S:
+            c["i"] += 1
+            c["held"] = 0.0
+            if c["i"] >= len(c["plan"]):
+                c["i"] = len(c["plan"]) - 1
+                self.background(self.stop_check(finished=True), "finish the check")
+
+    def check_info(self) -> dict[str, Any] | None:
+        c = self.ask_check
+        if c is None:
+            return None
+        left = (len(c["plan"]) - c["i"]) * CHECK_STEP_S - c["held"]
+        return {"plan": c["plan"], "step": c["i"], "step_s": CHECK_STEP_S, "held": c["held"],
+                "started": c["started"], "step_ends": self._now() + CHECK_STEP_S - c["held"],
+                "ends": self._now() + left}
+
     async def _floor_minimum(self, now: float, guard: Guard) -> None:
         store = self.store
+        self._advance_check(now)
         if "ebus_boiler" not in store.links or not self.hass.services.has_service("ebus_boiler", "request_heat"):
             self.request_at = None
             return
         open_loops = [n for n, v in self.verdicts.items() if v.open]
         want = bool(open_loops) and self.heating_season and guard.state != "cut"
+        flow = self.asked_flow()
         if want:
-            if self.request_at is None or now - self.request_at >= RENEW_S - 1:
+            if self.request_at is None or now - self.request_at >= RENEW_S - 1 or flow != self.request_flow:
                 k = len(open_loops)
+                reason = f"{k} {'loop' if k == 1 else 'loops'} open"
+                if self.ask_check is not None:
+                    reason += f" · check step {self.ask_check['i'] + 1} of {len(self.ask_check['plan'])}"
                 await self._call("request_heat", {
-                    "source": FLOOR_SOURCE, "kind": "fixed", "flow": floor_minimum(store.config.settings),
-                    "label": FLOOR_LABEL, "reason": f"{k} {'loop' if k == 1 else 'loops'} open", "ttl": REQUEST_TTL})
+                    "source": FLOOR_SOURCE, "kind": "fixed", "flow": flow,
+                    "label": FLOOR_LABEL, "reason": reason, "ttl": REQUEST_TTL})
                 self.request_at = now
+                self.request_flow = flow
         elif self.request_at is not None:
             await self._call("cancel_heat", {"source": FLOOR_SOURCE})
             self.request_at = None
+            self.request_flow = None
 
     async def _call(self, service: str, data: dict) -> None:
         try:

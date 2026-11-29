@@ -35,6 +35,7 @@ const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="wi
 <script>const el=document.querySelector('underfloor-heating-page'); el.hass=window.PREVIEW_HASS;
 setTimeout(()=>{ if ('${tab}'!=='Now') el._set({tab:'${tab}'}); }, 300);
 setTimeout(()=>{ if ('${edit}') { el._s.editLoop = Number('${edit}'); el._s.pk = '${pick}' || null; el._render(); } }, 700);
+setTimeout(()=>{ ${opt("js", "")} ; el._render(); }, 900);
 setTimeout(()=>{ if ('${setup}') { el._draft = JSON.parse(JSON.stringify(el._settings)); el._s.setup = Number('${setup}'); el._s.guide = '${opt("guide", "")}' || null; el._s.cal = Number('${opt("cal", "2")}'); el._s.calStarted = '${opt("started", "1")}' === '1'; el._render(); } }, 500);</script>`;
 const browser = await webkit.launch();
 for (const [name, ctx] of [["desktop", { viewport: { width: 1280, height: 900 } }], ["phone", devices["iPhone 13"]]]) {

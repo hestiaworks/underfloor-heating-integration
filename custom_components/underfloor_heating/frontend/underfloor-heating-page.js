@@ -106,6 +106,22 @@ section{min-width:0}
 .mod svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .mod .ylab{font-size:10px}
 .mod .minlab{position:absolute;right:4px;top:0;transform:translateY(-110%);font:400 11px/1 Barlow;color:var(--muted);white-space:nowrap}
+.ladhead{display:grid;grid-template-columns:110px minmax(0,1fr) 150px;gap:12px;padding:14px 16px 0}
+.ladder{padding:10px 16px 16px;display:flex;flex-direction:column;gap:8px}
+.lad{display:grid;grid-template-columns:110px minmax(0,1fr) 150px;gap:12px;align-items:center;font:400 14px/1.3 Barlow;color:var(--ink)}
+.lad .k{color:var(--muted);font-variant-numeric:tabular-nums}
+.lad .track{height:22px;background:var(--raised);position:relative;min-width:0}
+.lad .fill{position:absolute;inset:0 auto 0 0;background:var(--c-return);opacity:.55}
+.lad.pick .fill{background:var(--ok);opacity:.8}
+.lad.thin .fill{opacity:.25}
+.lad.next .track{background:transparent;border:1px dashed var(--line)}
+.lad .v{position:absolute;left:8px;top:50%;transform:translateY(-50%);font:600 12px/1 Barlow;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.lad .why{font:400 13px/1.3 Barlow;color:var(--muted)}
+.lad.pick .why{color:var(--ok);font-weight:600}
+.disc{width:100%;display:flex;align-items:center;gap:12px;min-height:48px;padding:10px 16px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--ink);font:600 14px/1.3 Barlow;text-align:left;cursor:pointer}
+.disc .chev{margin-left:auto;color:var(--muted);font:400 13px/1 Barlow}
+.disc:hover{background:var(--raised)}
+.disc:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .lg{display:inline-flex;align-items:center;gap:6px;background:none;border:1px solid var(--line);border-radius:2px;padding:4px 8px;color:var(--muted);font:400 12px/1 Barlow;cursor:pointer}
 .lg-hint{align-self:center}
 .lg.off{opacity:.55;text-decoration:line-through}
@@ -425,7 +441,7 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .ord{display:inline-flex;gap:4px}
 .ord .btn{width:36px;padding:0;justify-content:center}
 .ord .btn.off{color:var(--disabled);cursor:default}
-@container page (max-width:760px){.lrow .act{grid-column:2 / -1;justify-content:flex-start}.drow{grid-template-columns:minmax(0,1fr) auto;row-gap:6px}.drow .status{justify-self:start;grid-column:1 / -1}.vrow{grid-template-columns:28px minmax(0,1fr);row-gap:8px}.vrow > :nth-child(n+3){grid-column:2 / -1}.vhead{display:none}.g4,.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.chart,.tl{padding:14px 16px 10px}.lhead{display:none}.lrow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px;padding:12px 16px}.lrow .share{margin-left:0;max-width:120px}.row .act{width:auto}.lrow .num,.lrow .rt{grid-column:2 / -1;text-align:left}.srow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}.srow .val{grid-column:2 / -1;grid-row:2;text-align:left}.srow .rolec{grid-column:3;grid-row:1}.row .lidx{width:28px}.tlrow{grid-template-columns:84px minmax(0,1fr) 40px}.tlax{margin:8px 40px 0 96px}}
+@container page (max-width:760px){.lad,.ladhead{grid-template-columns:84px minmax(0,1fr) 72px;gap:8px}.lrow .act{grid-column:2 / -1;justify-content:flex-start}.drow{grid-template-columns:minmax(0,1fr) auto;row-gap:6px}.drow .status{justify-self:start;grid-column:1 / -1}.vrow{grid-template-columns:28px minmax(0,1fr);row-gap:8px}.vrow > :nth-child(n+3){grid-column:2 / -1}.vhead{display:none}.g4,.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.chart,.tl{padding:14px 16px 10px}.lhead{display:none}.lrow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px;padding:12px 16px}.lrow .share{margin-left:0;max-width:120px}.row .act{width:auto}.lrow .num,.lrow .rt{grid-column:2 / -1;text-align:left}.srow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}.srow .val{grid-column:2 / -1;grid-row:2;text-align:left}.srow .rolec{grid-column:3;grid-row:1}.row .lidx{width:28px}.tlrow{grid-template-columns:84px minmax(0,1fr) 40px}.tlax{margin:8px 40px 0 96px}}
 .lmeta{display:none}
 .crumb{display:flex;align-items:center;gap:10px}
 .crumb a{font:400 13px/1 Barlow;color:var(--accent-ink);text-decoration:none}
@@ -667,10 +683,11 @@ class UnderfloorHeatingPage extends HTMLElement {
   constructor() {
     super();
     this._root = this.attachShadow({ mode: "open" });
-    this._s = { tab: "Now", setup: null, openInfo: null, hidden: new Set(), cross: null, period: null, cmp: { preset: "previous" }, rp: null, draft: null };
+    this._s = { tab: "Now", setup: null, openInfo: null, hidden: new Set(), cross: null, askRange: 24, askCross: null, askOpen: false, askConfirm: false, period: null, cmp: { preset: "previous" }, rp: null, draft: null };
     this._data = null;
     this._history = null;
     this._hchart = null;
+    this._achart = null; // Now: supply, return and boiler asked, for the floor card
     this._settings = null;
     this._draft = null;
     this._error = null;
@@ -848,7 +865,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       const h = this._s.hidden;
       h.has(v) ? h.delete(v) : h.add(v);
       this._render();
-    } else if (act === "chart-reset") { delete this._views[v]; this._set({ cross: null }); }
+    } else if (act === "chart-reset") { delete this._views[v]; this._set({ cross: null, askCross: null }); }
     else if (act === "chart-nav") {
       const [how, key] = v.split(":");
       const stack = this._root.querySelector(`[data-chart="${key}"]`);
@@ -861,6 +878,12 @@ class UnderfloorHeatingPage extends HTMLElement {
       this._clampView(view);
       this._render();
     }
+    else if (act === "ask-range") { delete this._views.ask; this._s.askRange = Number(v); this._s.askCross = null; this._achart = null; this._render(); }
+    else if (act === "ask-cross") this._set({ askCross: this._s.askCross === Number(v) ? null : Number(v) });
+    else if (act === "ask-open") this._set({ askOpen: !this._s.askOpen });
+    else if (act === "ask-confirm") this._set({ askConfirm: v === "1" });
+    else if (act === "ask-check") { this._s.askConfirm = false; this._ws({ type: "underfloor_heating/ask/check", start: v === "start" }).then(() => this._render()); }
+    else if (act === "ask-mode" && this._draft) { const st = this._draft.settings; st.ask_mode = v; if (v === "fixed" && st.ask_fixed == null) st.ask_fixed = this._data?.ask?.fixed ?? st.mixing + st.floor_margin; this._render(); }
     else if (act === "loop") { const [n, mode] = v.split(":"); this._ws({ type: "underfloor_heating/loop/set", n: Number(n), mode }); }
     else if (act === "all-auto") this._ws({ type: "underfloor_heating/loops/auto" });
     else if (act === "pump-on") this._ws({ type: "underfloor_heating/pump/power_on" });
@@ -1080,13 +1103,225 @@ class UnderfloorHeatingPage extends HTMLElement {
           <div class="cell"><span class="lbl">Flame</span><span class="read">${b.flame == null ? "—" : b.flame ? "On" : "Off"}</span></div>
           <div class="cell"><span class="lbl">State</span><span class="read">${esc(b.status || "—")}</span><span class="small">${esc(b.status_label || "")}</span></div></div>`
       : this._notLinked("Link Boiler to see the water arriving at the manifold, and to let open loops set the boiler's lowest flow.", "ebus_boiler");
-    const fm = d.floor_minimum;
-    const fmPill = !b.linked ? ["Not linked", "status offline"] : fm.sent ? ["Sent", "status online"] : ["Not sent", "status offline"];
-    const fmWhy = !d.season ? "Out of the heating season: no floor minimum is sent." : fm.sent ? "" : "No loop is open right now.";
-    sections.push(`<div class="split"><section><div class="sl">From Boiler</div>${boiler}</section>
-      <section><div class="sl">Floor minimum sent to the boiler</div><div class="band"><div class="row tall"><div class="grow"><div>${fm.flow} °C while any loop is open</div>
-      <div class="sub">Mixing valve ${m.mixing} °C + ${fm.flow - m.mixing} °C margin (Settings → Manifold). A mixing valve can only cool the water, never heat it. ${esc(fmWhy)}</div></div><span class="${fmPill[1]}">${fmPill[0]}</span></div></div></section></div>`);
+    sections.push(`<section><div class="sl">From Boiler</div>${boiler}</section>`);
+    sections.push(this._askCard(d));
     return `<main>${sections.join("")}</main>`;
+  }
+
+  // ---- How warm the floor asks the boiler to be ---------------------------
+  // Worked out from recorded data (asking.py): per temperature the boiler was asked,
+  // the average floor water while a loop was open; the lowest that gives the warmest.
+
+  _askText(a, sent) {
+    const seen = (a.levels || []).filter((l) => l.hours >= 1 / 3);
+    const sup = (t) => seen.find((l) => l.asked === t)?.supply;
+    const notSent = sent ? "" : " Not sent right now: no loop is open.";
+    if (a.state === "fixed") return [`Asking ${a.flow} °C while any loop is open`, `Fixed in Settings. The module does not check whether the floor water reaches the mixing valve setting.${notSent}`, "Fixed", "status online"];
+    if (a.state === "checking") {
+      const c = a.check;
+      return [`Checking · asking ${a.flow} °C until ${hhmm(c.step_ends)}`, `Step ${c.step + 1} of ${c.plan.length}: the boiler is asked ${c.plan.join(", ")} °C in turn, ${Math.round(c.step_s / 60)} min each while a loop is open. Done at about ${hhmm(c.ends)}; then the temperature is worked out again with this data.${notSent}`, "Checking", "status waiting"];
+    }
+    const head = `Asking ${a.flow} °C while any loop is open`;
+    if (a.state === "valve_limit") return [head, `The floor water never gets above ${f1(a.best)} °C, ${f1(a.mixing - a.best)} °C under the valve's ${a.mixing}, however hot the boiler is asked. The boiler gives enough; if the floor feels cool, turn the mixing valve up by hand.${notSent}`, "Check valve", "status warn"];
+    if (a.state === "rising") {
+      const below = seen.length > 1 ? seen[seen.length - 2] : null;
+      return [head, `The floor water was still getting warmer at ${a.chosen} °C, the hottest the boiler has been asked: ${f1(sup(a.chosen))} °C${below ? `, ${f1(sup(a.chosen) - below.supply)} °C more than at ${below.asked} °C` : ""}. Check now tries hotter.${notSent}`, "Still rising", "status waiting"];
+    }
+    if (a.state === "worked_out") {
+      const gain = a.best - sup(a.chosen);
+      return [head, `At ${a.chosen} °C the floor water averaged ${f1(sup(a.chosen))} °C. Asking more gave at most ${f1(gain)} °C warmer water, so ${a.chosen} is enough${a.flow !== a.chosen ? ` (kept within your limits: ${a.flow} °C)` : ""}.${notSent}`, "Worked out", "status online"];
+    }
+    const only = seen.length ? `In the last ${a.days} ${a.days === 1 ? "day" : "days"} the boiler has only been asked ${seen[0].asked} °C long enough` : "There is no recorded floor water yet";
+    const keep = a.flow !== a.starting ? `the floor keeps asking ${a.flow} °C, the last worked-out temperature. Check now compares it with others` : `the floor asks the mixing valve + ${f1(a.starting - a.mixing)} °C`;
+    return [head, `${only}, so there is nothing to compare. Until there is, ${keep}.${notSent}`, "Collecting", "status offline"];
+  }
+
+  _askLadder(a) {
+    const all = a.levels || [];
+    let rows;
+    if (a.state === "checking") {
+      const c = a.check;
+      rows = c.plan.map((t, i) => {
+        const l = all.find((x) => x.asked === t);
+        if (i < c.step && l) return { t, l, why: l.hours < 1 ? `${Math.round(l.hours * 60)} min` : `${f1(l.hours)} h` };
+        if (i === c.step) return { t, now: true, why: "now" };
+        return { t, why: i < c.step ? "no data" : `at ${hhmm(c.step_ends + (i - c.step - 1) * c.step_s)}` };
+      });
+    } else {
+      rows = all.map((l) => ({ t: l.asked, l, thin: l.hours < 1 / 3, why: l.hours < 1 / 3 ? `${Math.round(l.hours * 60)} min · too little` : `${l.hours >= 10 ? Math.round(l.hours) : f1(l.hours)} h${l.asked === a.chosen ? " · chosen" : ""}` }));
+    }
+    const vals = rows.filter((r) => r.l).map((r) => r.l.supply);
+    if (!rows.length) return `<div class="row"><div class="grow small">No recorded floor water yet. The bars appear as the boiler gets asked different temperatures.</div></div>`;
+    const lo = vals.length ? Math.floor(Math.min(...vals) - 2) : 0, hi = vals.length ? Math.max(...vals) + 0.5 : 1;
+    return `<div class="ladhead"><span class="lbl">Boiler asked</span><span class="lbl">Floor water, average</span><span class="lbl">Data</span></div>
+      <div class="ladder">${rows.map((r) => {
+        const pick = r.l && r.t === a.chosen && a.state !== "checking";
+        const w = r.l ? Math.max(4, Math.min(100, ((r.l.supply - lo) / (hi - lo)) * 100)) : 0;
+        return `<div class="lad${pick ? " pick" : ""}${r.thin ? " thin" : ""}${r.l ? "" : " next"}"><span class="k">${r.t} °C</span><span class="track"><span class="fill" style="width:${w.toFixed(1)}%"></span><span class="v">${r.l ? f1(r.l.supply) + " °C" : r.now ? "asking now…" : "not seen yet"}</span></span><span class="why">${esc(r.why)}</span></div>`;
+      }).join("")}</div>`;
+  }
+
+  _askConfirm(a) {
+    const plan = a.check?.plan || this._plan(a);
+    const now = Date.now() / 1000, step = 1800;
+    return `<div class="row tall"><div class="grow"><div>Start the check?</div><div class="sub">For about ${f1((plan.length * step) / 3600)} hours the boiler is asked these temperatures in turn, ${step / 60} min each, instead of ${a.flow} °C. The mixing valve still limits what reaches the floor, so the floor gets at most what the valve is set to. Radiator rooms keep getting what they ask for.</div></div></div>
+      <div class="ladder">${plan.map((t, i) => `<div class="lad next"><span class="k">${t} °C</span><span class="track"><span class="v">step ${i + 1}</span></span><span class="why">${hhmm(now + i * step)}–${hhmm(now + (i + 1) * step)}</span></div>`).join("")}</div>
+      <div class="row tall wrapsm"><div class="grow small">Runs only while a loop is open; if every loop closes, it pauses and carries on when one opens. Stop at any time: the module goes back to the worked-out temperature and keeps what it measured so far.</div><button class="btn sm quiet" data-act="ask-confirm" data-v="0">Cancel</button><button class="btn sm primary" data-act="ask-check" data-v="start">Start check</button></div>`;
+  }
+
+  _plan(a) {
+    const lo = a.mixing + 1, hi = a.max;
+    return [...new Set([-4, -2, 0, 2, 4].map((k) => Math.round(Math.min(Math.max(a.flow + k, lo), hi))))].sort((x, y) => x - y);
+  }
+
+  _askRule(a) {
+    const since = a.since && a.start && a.since >= a.start ? " (since the valve setting or pump speed changed)" : "";
+    return `Worked out from the last ${a.days} ${a.days === 1 ? "day" : "days"}${since}, only while a loop is open and the pump runs. Asks for the lowest temperature whose floor water is within 0.5 °C of the warmest. Worked out again every day at 12:00${a.computed_at ? ` · last at ${hhmm(a.computed_at)}` : ""}.`;
+  }
+
+  _askCard(d) {
+    const a = d.ask;
+    const title = `<div class="sl">How warm the floor asks the boiler to be</div>`;
+    if (!d.boiler.linked) return `<section>${title}${this._notLinked("Link Boiler so open loops can ask it for warm enough water. The module then works out how warm from the recorded floor water.", "ebus_boiler")}</section>`;
+    const [head, sub, pill, cls] = this._askText(a, d.floor_minimum.sent);
+    const top = `<div class="row tall"><div class="grow"><div>${esc(head)}</div><div class="sub">${esc(sub)}</div></div><span class="${cls}">${pill}</span></div>`;
+    if (a.state === "fixed") return `<section>${title}<div class="band">${top}${this._askChart()}</div></section>`;
+    const open = this._s.askOpen || a.state === "checking" || this._s.askConfirm;
+    const btn = a.state === "checking" ? `<button class="btn sm quiet" data-act="ask-check" data-v="stop">Stop</button>` : `<button class="btn sm quiet" data-act="ask-confirm" data-v="1">Check now</button>`;
+    const inner = this._s.askConfirm && a.state !== "checking" ? this._askConfirm(a)
+      : `${this._askLadder(a)}<div class="row tall wrapsm"><div class="grow small">${esc(a.state === "checking" ? "Only runs while a loop is open. Stop returns to the worked-out temperature, keeping the data gathered so far." : this._askRule(a))}</div>${btn}</div>`;
+    return `<section>${title}<div class="band">${top}${this._askChart()}
+      <button class="disc" data-act="ask-open" aria-expanded="${open}">${a.state === "checking" ? "Check in progress" : "How this temperature was worked out"}<span class="chev">${open ? "Hide ▴" : "Show ▾"}</span></button>
+      ${open ? inner : ""}</div></section>`;
+  }
+
+  async _loadAskChart() {
+    const hours = this._s.askRange;
+    this._achartFor = hours;
+    this._achartAt = Date.now();
+    try {
+      const res = await this._hass.callWS({ type: "underfloor_heating/ask/chart", hours });
+      if (this._achartFor === hours) this._achart = res;
+    } catch (err) {
+      if (this._achartFor === hours) this._achart = { error: err.message || String(err) };
+    }
+    this._render();
+  }
+
+  _askChart() {
+    const hc = this._achart;
+    if (!hc || (this._achartAt && Date.now() - this._achartAt > 300000 && this._achartFor === this._s.askRange)) {
+      if (this._hass && !this._askLoading) { this._askLoading = true; this._loadAskChart().finally(() => { this._askLoading = false; }); }
+      if (!hc) return `<div class="bc"><div class="empty">Loading the chart…</div></div>`;
+    }
+    if (hc.error) return `<div class="bc"><div class="empty">${esc(hc.error)}</div></div>`;
+    const key = "ask";
+    const maxSpan = Math.round((hc.end - hc.start) / 60);
+    const minSpan = Math.min(60, maxSpan);
+    const view = this._views[key] || { span: maxSpan, off: 0 };
+    const span = Math.min(Math.max(view.span, minSpan), maxSpan);
+    const t1 = hc.end - view.off * 60, t0 = t1 - span * 60;
+    const pts = hc.points.filter((p) => p.t >= t0 && p.t <= t1 + hc.step * 60);
+    const nav = `<div class="seg zoom" role="group" aria-label="Move and zoom the chart">
+      <button data-act="chart-nav" data-v="back:${key}" aria-label="Earlier" ${view.off >= maxSpan - span - 0.5 ? "disabled" : ""}>‹</button>
+      <button data-act="chart-nav" data-v="out:${key}" aria-label="Zoom out" ${span >= maxSpan ? "disabled" : ""}>−</button>
+      <button data-act="chart-nav" data-v="in:${key}" aria-label="Zoom in" ${span <= minSpan ? "disabled" : ""}>+</button>
+      <button data-act="chart-nav" data-v="fwd:${key}" aria-label="Later" ${view.off <= 0.5 ? "disabled" : ""}>›</button></div>`;
+    const ranges = `<div class="seg sm" role="group" aria-label="Chart range">${[[6, "6 h"], [24, "24 h"], [72, "3 d"]].map(([h, l]) => `<button class="${this._s.askRange === h ? "on" : ""}" data-act="ask-range" data-v="${h}">${l}</button>`).join("")}</div>`;
+    const asks = pts.map((p) => p.ask).filter((v) => v != null), sups = pts.map((p) => p.sup).filter((v) => v != null);
+    const rng = (xs, dp) => (xs.length ? `${Math.min(...xs).toFixed(dp)}–${Math.max(...xs).toFixed(dp)}` : "—");
+    const summary = `Boiler asked ${rng(asks, 0)} °C · floor water ${rng(sups, 1)} °C`;
+    const top = `<div class="bc-top"><span class="small">${summary}</span><div class="bc-ctl">${nav}${ranges}</div></div>`;
+    if (!pts.length) return `<div class="bc">${top}<div class="empty">No readings recorded for this period yet.</div></div>`;
+    let lo = 99, hi = 0;
+    for (const p of pts) for (const v of [p.sup, p.ret, p.ask]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    lo = Math.floor((lo - 1) / 5) * 5; hi = Math.ceil((hi + 1) / 5) * 5;
+    const H = 180, X = (t) => ((t - t0) / (span * 60)) * 1000, Y = (v) => H - ((v - lo) / (hi - lo || 1)) * H;
+    const line = (k, stepped) => {
+      let dd = "", pen = false, prev = null;
+      for (const p of pts) {
+        if (p[k] == null) { pen = false; continue; }
+        if (stepped && pen && prev != null) dd += "L" + X(p.t).toFixed(1) + " " + Y(prev).toFixed(1) + " ";
+        dd += (pen ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p[k]).toFixed(1) + " ";
+        pen = true; prev = p[k];
+      }
+      return dd.trim();
+    };
+    const ticks = []; for (let v = lo; v <= hi; v += 5) ticks.push(v);
+    const hidden = this._s.hidden;
+    const N = 24;
+    const at = (k) => pts[Math.min(pts.length - 1, Math.round(((k + 0.5) * pts.length) / N))];
+    const cp = this._s.askCross == null ? pts[pts.length - 1] : at(this._s.askCross);
+    const read = `<div class="bc-read" aria-live="polite"><span class="bc-t">${hhmm(cp.t)}${this._s.askCross == null ? " · latest" : ""}</span>
+      <span class="bc-v"><i class="sw dash"></i>Boiler asked <b>${cp.ask == null ? "—" : Math.round(cp.ask) + " °C"}</b></span>
+      <span class="bc-v"><i class="sw" style="background:var(--c-flow)"></i>Supply <b>${f1(cp.sup)} °C</b></span>
+      <span class="bc-v"><i class="sw" style="background:var(--c-return)"></i>Return <b>${f1(cp.ret)} °C</b></span></div>`;
+    const cx = this._s.askCross == null ? null : X(cp.t) / 10;
+    const chip = (k, label, sw) => `<button class="lg${hidden.has(k) ? " off" : ""}" aria-pressed="${!hidden.has(k)}" data-act="series" data-v="${k}">${sw}${label}</button>`;
+    return `<div class="bc" style="--gr:12px">${top}${read}
+      <div class="bc-stack" data-chart="${key}" data-full="${maxSpan}" data-max="${maxSpan}" data-min="${minSpan}">
+        <div class="bc-p" style="height:${H}px">
+          ${ticks.map((v) => `<div class="ylab" style="top:${((Y(v) / H) * 100).toFixed(2)}%">${v}°</div>`).join("")}
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">
+            ${ticks.map((v) => `<line x1="0" x2="1000" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+            <path d="${line("ask", true)}" fill="none" stroke-opacity="${hidden.has("a-ask") ? 0 : 1}" stroke="var(--c-set)" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"></path>
+            <path d="${line("ret")}" fill="none" stroke-opacity="${hidden.has("a-ret") ? 0 : 1}" stroke="var(--c-return)" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>
+            <path d="${line("sup")}" fill="none" stroke-opacity="${hidden.has("a-sup") ? 0 : 1}" stroke="var(--c-flow)" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>
+          </svg>
+          ${cx == null ? "" : `<span class="bc-x" style="left:${cx.toFixed(2)}%"></span>`}
+        </div>
+        <div class="bc-snap" style="bottom:22px">${Array.from({ length: N }, (_, k) => `<button data-act="ask-cross" data-v="${k}" aria-label="Show values at ${esc(hhmm(at(k).t))}"></button>`).join("")}</div>
+        <div class="bc-xax">${this._clockAxis(t0, t1)}</div>
+      </div>
+      <div class="legend"><span class="small lg-hint">Show:</span>${chip("a-sup", "Supply", '<i class="sw" style="background:var(--c-flow)"></i>')}${chip("a-ret", "Return", '<i class="sw" style="background:var(--c-return)"></i>')}${chip("a-ask", "Boiler asked", '<i class="sw dash"></i>')}
+        <span class="charthint">${view.off || view.span !== maxSpan ? `<button class="btn sm quiet" data-act="chart-reset" data-v="${key}">Show the whole ${this._s.askRange === 72 ? "3 days" : this._s.askRange + " h"}</button>` : "‹ › to move, − + to zoom · or drag the chart · tap to read"}</span></div></div>`;
+  }
+
+  _clockAxis(t0, t1) {
+    // A rolling window: marks on whole clock hours, not hours since the window began.
+    const hours = (t1 - t0) / 3600;
+    const every = hours <= 3 ? 0.5 : hours <= 8 ? 1 : hours <= 30 ? 4 : 12;
+    const d = new Date(t0 * 1000); d.setMinutes(0, 0, 0);
+    const marks = [];
+    for (let t = d.getTime() / 1000; t <= t1; t += 1800) {
+      const x = new Date(t * 1000), h = x.getHours() + x.getMinutes() / 60;
+      if (t < t0 || Math.abs(h / every - Math.round(h / every)) > 1e-6) continue;
+      const clock = `${String(x.getHours()).padStart(2, "0")}:${String(x.getMinutes()).padStart(2, "0")}`;
+      marks.push([t, every >= 12 && h === 0 ? x.toLocaleDateString([], { weekday: "short", day: "numeric" }) : clock]);
+    }
+    const span = t1 - t0 || 1;
+    return marks.map(([t, label], i) => { const p = ((t - t0) / span) * 100; return `<span${i % 2 ? ' class="alt"' : ""} style="left:${p.toFixed(2)}%;transform:${p < 2 ? "none" : p > 98 ? "translateX(-100%)" : "translateX(-50%)"}">${label}</span>`; }).join("");
+  }
+
+  _askSection(d, data) {
+    const s = d.settings, a = data?.ask;
+    const auto = s.ask_mode !== "fixed";
+    const savedAuto = a?.mode !== "fixed"; // a check needs Automatic saved, not just picked
+    const mode = `<div class="seg" role="group" aria-label="How to decide">${[["auto", "Automatic"], ["fixed", "Fixed"]].map(([k, l]) => `<button class="${(k === "auto") === auto ? "on" : ""}" aria-pressed="${(k === "auto") === auto}" data-act="ask-mode" data-v="${k}">${l}</button>`).join("")}</div>`;
+    let body;
+    if (!auto) {
+      body = `<div class="row tall formrow"><div class="form2"><div><div class="lbl">Ask the boiler for</div>${this._num("settings.ask_fixed", s.ask_fixed, { step: 0.5, min: s.mixing, max: s.ask_max, unit: "°C", aria: "Fixed temperature" })}<div class="small">Sent while any loop is open and never changed by the module. Too low and the floor gets cooler water than the valve is set to: when little heat is needed the boiler switches on and off, and its water swings several degrees around what it is asked.</div></div></div></div>`;
+    } else {
+      const [head, , pill, cls] = a ? this._askText(a, true) : ["", "", "", ""];
+      const hours = a ? a.levels.reduce((x, l) => x + l.hours, 0) : 0;
+      const now = a && a.mode === "auto" ? `<div class="row tall wrapsm"><div class="grow"><div>Now asking ${a.flow} °C</div><div class="sub">${a.computed_at ? `Worked out at ${hhmm(a.computed_at)} from ${f1(hours)} h of data. ` : ""}Worked out again every day at 12:00, after a check, and when Home Assistant starts. The chart, and how it was worked out, are on Now.</div></div><span class="${cls}">${pill}</span></div>` : "";
+      let check;
+      if (a?.check) {
+        check = `<div class="row tall wrapsm"><div class="grow"><div>Checking · step ${a.check.step + 1} of ${a.check.plan.length} · asking ${a.flow} °C until ${hhmm(a.check.step_ends)}</div><div class="sub">Done at about ${hhmm(a.check.ends)}. Then the module works out the temperature again straight away, with this data in it. The bars on Now fill in as it goes.</div></div><span class="status waiting">Checking</span><button class="btn sm quiet" data-act="ask-check" data-v="stop">Stop</button></div>`;
+      } else if (this._s.askConfirm && a) {
+        check = this._askConfirm(a);
+      } else if (!savedAuto) {
+        check = `<div class="row tall"><div class="grow small">Save Automatic first; then a check can run.</div></div>`;
+      } else {
+        check = `<div class="row tall wrapsm"><div class="grow"><div>Check every temperature now</div><div class="sub">Normally the data fills in by itself as the boiler gets asked different temperatures during the day. After you turn the mixing valve knob, this gets fresh data in about 2.5 hours instead.</div></div><button class="btn sm" data-act="ask-confirm" data-v="1"${a ? "" : " disabled"}>Start check…</button></div>`;
+      }
+      body = `${now}<div class="row tall formrow"><div class="form2">
+          <div><div class="lbl">Use data from the last</div>${this._num("settings.ask_days", s.ask_days, { step: 1, min: 1, max: 10, unit: "days", aria: "Days of data" })}<div class="small">Read from Home Assistant's history, so it works straight away, with no waiting after installing. Only time with a loop open and the pump running counts. Fewer days follow changes sooner; more days give steadier numbers.</div></div>
+          <div><div class="lbl">Never ask for more than</div>${this._num("settings.ask_max", s.ask_max, { step: 1, min: s.mixing + 1, max: 75, unit: "°C", aria: "Highest request" })}<div class="small">The mixing valve still limits what reaches the floor pipes.</div></div></div></div>${check}`;
+    }
+    return `<section><div class="sl">Boiler temperature for the floor</div><div class="band">
+      <div class="row tall"><div class="grow small">The mixing valve can only cool water, never heat it, so the boiler has to send water hotter than the valve's setting. How much hotter depends on the boiler: when little heat is needed it switches on and off, and its water swings by several degrees. So the module watches how warm the floor water actually gets for each boiler temperature, and asks for the lowest one that still gives the warmest floor water.</div></div>
+      <div class="row tall wrapsm"><div class="grow"><div>How to decide</div></div>${mode}</div>${body}</div></section>`;
   }
 
   // ---- History, Settings, Setup (Tasks 13–15) -----------------------------
@@ -1305,7 +1540,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     return `${this._head("Pump", "The pump's speed and the mixing valve are set by hand on the manifold. The module can't read them, so enter what the dials show.")}
       <section><div class="sl">Settings on the manifold</div><div class="band"><div class="row tall formrow"><div class="form2">
         <div><div class="lbl">Pump speed</div><div class="seg">${[1, 2, 3].map((n) => `<button class="${s.pump_speed === n ? "on" : ""}" data-act="speed" data-v="${n}">${n}</button>`).join("")}</div><div class="small">The switch on the pump body; the module can't read it. Flow and heat estimates use this speed. Calibration measures all three, so changing it later needs no new calibration.</div></div>
-        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. The boiler gets this + the margin (${s.floor_margin ?? 4} °C, in Settings) while a loop is open.</div></div></div></div></div></section>
+        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. The boiler is asked for warmer water than this; how much warmer is worked out from the recorded floor water.</div></div></div></div></div></section>
       <section><div class="sl">Timing</div><div class="band"><div class="row tall formrow"><div class="form2">
         <div><div class="lbl">Start the pump after the first valve opens</div><span class="inpu">${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, unit: "min", aria: "Start delay" })}<button class="btn sm" data-act="measure" ${measuring ? "disabled" : ""}>Measure</button></span><div class="small">Valve actuators take 2–4 min to open. Starting earlier pushes against shut valves.${measured ? ` Last measured: ${dur(measured)}.` : ""}</div></div>
         <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, unit: "min", aria: "Stop delay" })}<div class="small">Lets the actuator finish closing with water still moving.</div></div></div></div>
@@ -1396,7 +1631,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const roomsText = mapped.length ? mapped.map((l) => `${fullName(l)}`).join(", ") : "Rooms";
     return `${this._head("Link other modules", "Underfloor heating works on its own. Linking lets the boiler and the rooms use what it knows. You can change this later in Settings.")}
       <section><div class="sl">Modules found</div><div class="band">
-        ${row("ebus_boiler", "Boiler", `While a floor loop is open, the boiler never sends less than ${fm.flow} °C (mixing valve ${data.manifold.mixing} + ${fm.flow - data.manifold.mixing}). The boiler page shows the manifold.`)}
+        ${row("ebus_boiler", "Boiler", `While a floor loop is open, the boiler is asked for warm enough water: now ${fm.flow} °C, worked out from what the floor water does. The boiler page shows the manifold.`)}
         ${row("room_thermostat", "Room Thermostat", `${esc(roomsText)} get the floor as a heat source once Room Thermostat sends room demands. Rooms open their loops; this module runs the pump.`)}</div></section>`;
   }
 
@@ -1516,15 +1751,16 @@ class UnderfloorHeatingPage extends HTMLElement {
       ${this._entityRow("Return temperature", "On the common return, where all six loops come back together.", "ret", "ret", d.ret, "temp", { reading: `${f1(m.return)} °C` })}
       ${this._entityRow("Pump plug", "The smart plug that powers the manifold pump. Without one the pump runs on its own and is shown as not controlled.", "plug", "settings.pump_plug", s.pump_plug, "plug", { clearable: true, optional: true })}
       <div class="row tall formrow"><div class="form2">
-        <div><div class="lbl">Speed setting on the pump</div><div class="seg" role="group">${[1, 2, 3].map((n) => `<button class="${s.pump_speed === n ? "on" : ""}" data-act="speed" data-v="${n}">${n}</button>`).join("")}</div><div class="small">Set by hand on the pump body; the module can't read it. Flow and heat estimates use this speed, and the pump-off readings while the plug is off.</div></div>
-        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. Not the floor surface, which stays much cooler.</div></div>
-        <div><div class="lbl">Margin above the mixing valve</div><div class="slider"><input type="range" min="1" max="10" step="0.5" data-field="settings.floor_margin" value="${s.floor_margin ?? 4}" aria-label="Margin above the mixing valve"><b>+${s.floor_margin ?? 4} °C</b></div><div class="small">The boiler sends at least the mixing valve + this while a floor loop is open: ${s.mixing} + ${s.floor_margin ?? 4} = ${s.mixing + (s.floor_margin ?? 4)} °C. A mixing valve can only cool, so it needs slightly hotter water than its knob. Lower saves gas; too low and the floor gets less than the knob. 3–5 °C suits most floors.</div></div>
+        <div><div class="lbl">Speed setting on the pump</div><div class="seg" role="group">${[1, 2, 3].map((n) => `<button class="${s.pump_speed === n ? "on" : ""}" data-act="speed" data-v="${n}">${n}</button>`).join("")}</div><div class="small">Set by hand on the pump body; the module can't read it. Flow and heat estimates use this speed, and the pump-off readings while the plug is off. Changing it clears the floor water data.</div></div>
+        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. Not the floor surface, which stays much cooler. Changing it clears the floor water data, because the old numbers no longer apply.</div></div>
         <div><div class="lbl">Start the pump after the first valve opens</div>${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, unit: "min", aria: "Start delay" })}<div class="small">Valve actuators need 2–4 min to open.${data?.setup?.actuator_measured ? ` Measured on yours: ${dur(data.setup.actuator_measured)}.` : ""}</div></div>
         <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, unit: "min", aria: "Stop delay" })}</div>
       </div></div>
       <div class="row tall wrapsm"><div class="grow"><div>Flow through one loop · l/min</div><div class="sub">Rotameter readings through one loop. Type them here, or let Calibrate flow set the valves and the pump for you. With 2–5 loops open the module estimates between the two rows.</div></div><button class="btn sm quiet" data-act="guide" data-v="cal">${Object.keys(s.flow_one || {}).length ? "Calibrate again" : "Calibrate"}</button></div>
       <div class="tscroll"><table class="ctable"><tr><th></th>${CAL_ORDER.map((k) => `<th class="num">${k ? "Speed " + k : "Pump off"}</th>`).join("")}</tr>
         ${[["One loop open", "flow_one"], ["All six open", "flow_all"]].map(([name, key]) => `<tr><td class="part">${name}</td>${CAL_ORDER.map((k) => { const v = s[key]?.[String(k)]; return `<td class="num${k === s.pump_speed ? " cur" : ""}">${this._num(`settings.${key}.${k}`, v, { step: 0.1, min: 0, aria: `${name} · ${k ? "speed " + k : "pump off"} · l/min`, nullable: true })}</td>`; }).join("")}</tr>`).join("")}</table></div></div></section>`);
+
+    sec.push(this._askSection(d, data));
 
     // Loops: one row each, Edit opens the loop's editor in place
     const typeInfo = this._info("s-type", "Normally open or normally closed", "A normally open (NO) actuator lets water through when it has no power and needs power to close. A normally closed (NC) one is the reverse. After a power cut every normally open loop opens, which is safe because the mixing valve still limits the water. The page always shows the valve, not the relay.");

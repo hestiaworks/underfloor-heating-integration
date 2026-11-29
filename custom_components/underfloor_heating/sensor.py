@@ -7,7 +7,7 @@ from homeassistant.const import UnitOfPower, UnitOfTemperature
 
 from .const import DOMAIN
 from .entity import UfhEntity
-from .model import calibrated, floor_minimum
+from .model import calibrated
 
 
 async def async_setup_entry(hass, entry, add) -> None:
@@ -62,7 +62,7 @@ class FloorMinimum(UfhEntity, SensorEntity):
     @property
     def native_value(self):
         c = self.coordinator
-        return floor_minimum(self.runtime.store.config.settings) if c.request_at is not None else 0
+        return c.asked_flow() if c.request_at is not None else 0
 
 
 class Status(UfhEntity, SensorEntity):
