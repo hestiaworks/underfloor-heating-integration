@@ -948,12 +948,16 @@ class UnderfloorHeatingPage extends HTMLElement {
   }
 
   _placePopovers() {
-    // An (i) bubble near the right edge opens leftwards, so it never leaves the screen.
+    // An (i) bubble is nudged sideways until it sits wholly on the screen, 8 px from either edge.
     const vw = window.innerWidth || document.documentElement.clientWidth;
     for (const pop of this._root.querySelectorAll(".info-pop")) {
       pop.classList.remove("r");
+      pop.style.transform = "";
       const box = pop.getBoundingClientRect();
-      if (box.right > vw - 8) pop.classList.add("r");
+      const shift = box.right > vw - 8 ? vw - 8 - box.right : 0;
+      const left = box.left + shift;
+      const fix = left < 8 ? shift + (8 - left) : shift;
+      if (fix) pop.style.transform = `translateX(${Math.round(fix)}px)`;
     }
     for (const panel of this._root.querySelectorAll(".rpanel")) {
       panel.style.transform = "";
@@ -1102,7 +1106,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       ? `<div class="grid g3"><div class="cell"><span class="lbl">Boiler flow</span><span class="read">${f1(b.flow)}<span class="unit">°C</span></span><span class="small">mixing valve takes it down to ${m.mixing}</span></div>
           <div class="cell"><span class="lbl">Flame</span><span class="read">${b.flame == null ? "—" : b.flame ? "On" : "Off"}</span></div>
           <div class="cell"><span class="lbl">State</span><span class="read">${esc(b.status || "—")}</span><span class="small">${esc(b.status_label || "")}</span></div></div>`
-      : this._notLinked("Link Boiler to see the water arriving at the manifold, and to let open loops set the boiler's lowest flow.", "ebus_boiler");
+      : this._notLinked("Link Boiler to see the water arriving at the manifold, and to let open loops ask it for warm enough water.", "ebus_boiler");
     sections.push(`<section><div class="sl">From Boiler</div>${boiler}</section>`);
     sections.push(this._askCard(d));
     return `<main>${sections.join("")}</main>`;
@@ -1853,7 +1857,7 @@ class UnderfloorHeatingPage extends HTMLElement {
         : `<span class="status offline">Not linked</span><button class="btn sm" data-act="link" data-v="${domain}">Link</button>`}</div>`;
     };
     sec.push(`<section><div class="sl">Linked modules</div><div class="band">
-      ${linkRow("ebus_boiler", "Boiler", "Open loops set the boiler's lowest flow. Boiler data appears on this page.")}
+      ${linkRow("ebus_boiler", "Boiler", "Open loops ask the boiler for warm enough water, worked out from the recorded floor water. Boiler data appears on this page.")}
       ${linkRow("room_thermostat", "Room Thermostat", "Rooms open and close their loops. Room temperatures appear next to each loop.")}</div></section>`);
 
     const left = 4 - [1, 2, 3, 4].filter((n) => this._finished().has(n)).length;
