@@ -179,7 +179,7 @@ async def test_link_calls_other_module(hass, ufh, hass_ws_client):
     hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
     client = await hass_ws_client(hass)
     await ask(client, 1, "link", domain="ebus_boiler")
-    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.4.1"}]
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.4.2"}]
     assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
 
 
@@ -282,3 +282,13 @@ async def test_stale_fixed_value_does_not_block_automatic(hass, ufh, hass_ws_cli
     cfg = await ask(client, 1, "settings/get")
     st = {**cfg["settings"], "ask_mode": "auto", "ask_fixed": 30}
     await ask(client, 2, "settings/save", config={**cfg, "settings": st})
+
+
+async def test_a_refused_save_names_the_field(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    err = await fails(client, 2, "settings/save", config={**cfg, "settings": {**cfg["settings"], "ask_days": 12}})
+    assert err["code"] == "invalid:settings.ask_days" and err["message"] == "Use data from the last 1–10 days"
+    cfg["loops"]["3"]["relay"] = "nonsense"
+    err = await fails(client, 3, "settings/save", config=cfg)
+    assert err["code"] == "invalid:loops.3.relay"

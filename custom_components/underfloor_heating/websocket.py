@@ -271,11 +271,16 @@ async def ws_chart(hass, connection, msg) -> None:
                                        "points": points})
 
 
-def _entity(value, what: str, optional: bool = False) -> None:
+def _bad(message: str, *path) -> vol.Invalid:
+    """A refusal that names its field, so the page can mark it (code invalid:<path>)."""
+    return vol.Invalid(message, path=[str(p) for p in path])
+
+
+def _entity(value, what: str, *path, optional: bool = False) -> None:
     if value is None and optional:
         return
     if not isinstance(value, str) or "." not in value or value.startswith(".") or value.endswith("."):
-        raise vol.Invalid(f"{what} must be an entity id, like switch.name")
+        raise _bad(f"{what} must be an entity id, like switch.name", *path)
 
 
 def _validate(raw: dict) -> Config:
@@ -291,40 +296,47 @@ def _validate(raw: dict) -> Config:
         default = defaults.get(field)
         if isinstance(default, (int, float)) and not isinstance(default, bool):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-                raise vol.Invalid(f"{field} must be a number")
-    _entity(cfg.supply, "The supply sensor")
-    _entity(cfg.ret, "The return sensor")
-    _entity(s.pump_plug, "The pump plug", optional=True)
-    for loop in cfg.loops.values():
-        _entity(loop.relay, f"{loop.name}'s relay")
-    for room in cfg.rooms.values():
-        _entity(room.floor_sensor, f"{room.name}'s floor sensor", optional=True)
-        _entity(room.sensor, f"{room.name}'s sensor", optional=True)
-        _entity(room.window_sensor, f"{room.name}'s window sensor", optional=True)
+                raise _bad(f"{field} must be a number", "settings", field)
+    _entity(cfg.supply, "The supply sensor", "supply")
+    _entity(cfg.ret, "The return sensor", "ret")
+    _entity(s.pump_plug, "The pump plug", "settings", "pump_plug", optional=True)
+    for n, loop in cfg.loops.items():
+        _entity(loop.relay, f"{loop.name}'s relay", "loops", n, "relay")
+    for rid, room in cfg.rooms.items():
+        _entity(room.floor_sensor, f"{room.name}'s floor sensor", "rooms", rid, "floor_sensor", optional=True)
+        _entity(room.sensor, f"{room.name}'s sensor", "rooms", rid, "sensor", optional=True)
+        _entity(room.window_sensor, f"{room.name}'s window sensor", "rooms", rid, "window_sensor", optional=True)
     if s.ask_mode not in ("auto", "fixed"):
-        raise vol.Invalid("How to decide must be Automatic or Fixed")
+        raise _bad("How to decide must be Automatic or Fixed", "settings", "ask_mode")
     if isinstance(s.ask_days, bool) or not isinstance(s.ask_days, int) or not 1 <= s.ask_days <= 10:
-        raise vol.Invalid("Use data from the last 1–10 days")
+        raise _bad("Use data from the last 1–10 days", "settings", "ask_days")
     if not s.mixing + 1 <= s.ask_max <= 75:
-        raise vol.Invalid(f"The ceiling must be between the mixing valve + 1 ({s.mixing + 1:g} °C) and 75 °C")
+        raise _bad(f"The ceiling must be between the mixing valve + 1 ({s.mixing + 1:g} °C) and 75 °C", "settings", "ask_max")
     if s.ask_mode == "fixed" and s.ask_fixed is not None and (isinstance(s.ask_fixed, bool) or not isinstance(s.ask_fixed, (int, float))
-                                    or not s.mixing <= s.ask_fixed <= s.ask_max):
-        raise vol.Invalid(f"The fixed temperature must be between the mixing valve ({s.mixing:g} °C) and the ceiling")
+                                                              or not s.mixing <= s.ask_fixed <= s.ask_max):
+        raise _bad(f"The fixed temperature must be between the mixing valve ({s.mixing:g} °C) and the ceiling", "settings", "ask_fixed")
     if not 1 <= s.floor_margin <= 10:
-        raise vol.Invalid("The margin above the mixing valve must be 1–10 °C")
+        raise _bad("The margin above the mixing valve must be 1–10 °C", "settings", "floor_margin")
     if not s.guard_warn > s.mixing:
-        raise vol.Invalid("The supply warning must be above the mixing valve setting")
+        raise _bad("The supply warning must be above the mixing valve setting", "settings", "guard_warn")
     if not s.guard_cut > s.guard_warn:
-        raise vol.Invalid("The cut-off must be above the warning")
-    if s.min_open_s < 0 or s.min_closed_s < 0 or s.pump_start_s < 0 or s.pump_stop_s < 0:
-        raise vol.Invalid("Times cannot be negative")
-    for room in cfg.rooms.values():
+        raise _bad("The cut-off must be above the warning", "settings", "guard_cut")
+    for field in ("min_open_s", "min_closed_s", "pump_start_s", "pump_stop_s"):
+        if getattr(s, field) < 0:
+            raise _bad("Times cannot be negative", "settings", field)
+    for rid, room in cfg.rooms.items():
         if room.order and not 1 <= room.most_open <= len(room.order):
-            raise vol.Invalid(f"{room.name}: most loops open at once must be between 1 and {len(room.order)}")
-    for loop in cfg.loops.values():
+            raise _bad(f"{room.name}: most loops open at once must be between 1 and {len(room.order)}", "rooms", rid, "most_open")
+    for n, loop in cfg.loops.items():
         if loop.valve_type not in ("no", "nc"):
-            raise vol.Invalid(f"{loop.name}: valve type must be normally open or normally closed")
+            raise _bad(f"{loop.name}: valve type must be normally open or normally closed", "loops", n, "valve_type")
     return cfg
+
+
+def _refusal(err: vol.Invalid) -> tuple[str, str]:
+    """(code, message) for send_error: the field rides in the code, the message stays plain."""
+    path = ".".join(str(p) for p in (err.path or []))
+    return (f"invalid:{path}" if path else "invalid"), err.msg
 
 
 def normalize_rooms(cfg: Config, known: dict[str, dict]) -> Config:
@@ -408,7 +420,7 @@ async def ws_settings_save(hass, connection, msg) -> None:
         cfg = _validate(msg["config"])
         cfg = normalize_rooms(cfg, room_info(hass, runtime.store.config, "room_thermostat" in runtime.store.links))
     except vol.Invalid as err:
-        connection.send_error(msg["id"], "invalid", str(err))
+        connection.send_error(msg["id"], *_refusal(err))
         return
     await _save_config(hass, cfg)
     connection.send_result(msg["id"], cfg.to_dict())

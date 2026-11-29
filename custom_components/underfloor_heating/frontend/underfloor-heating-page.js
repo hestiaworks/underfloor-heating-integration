@@ -36,6 +36,23 @@ const installFonts = () => {
 
 
 const STYLES = `
+.save-state{font:400 13px/1.2 Barlow,sans-serif;color:var(--muted);white-space:nowrap}
+.save-state.dirty{color:var(--accent-ink)}
+.save-state.ok{color:var(--ok)}
+button.save-state.bad{border:0;background:none;padding:0;color:var(--danger);text-decoration:underline;cursor:pointer;white-space:normal;text-align:right;max-width:280px}
+.btn:disabled{opacity:.45;cursor:default}
+.stp{display:inline-flex;align-items:stretch;flex:none;border:1px solid var(--line);border-radius:2px;background:var(--canvas)}
+.stp input.inp{border:0;border-radius:0;width:68px;min-width:0;text-align:center;padding:0 4px;-moz-appearance:textfield;appearance:textfield}
+.stp .inp::-webkit-outer-spin-button,.stp .inp::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.stp .sb{width:36px;min-height:36px;border:0;background:var(--raised);color:var(--ink);font:500 18px/1 Barlow,sans-serif;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none;padding:0}
+.stp .sb:first-child{border-right:1px solid var(--line)}
+.stp .sb:last-child{border-left:1px solid var(--line)}
+.stp .sb:disabled{color:var(--disabled);cursor:default}
+.stp .sb:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.stp.err{border-color:var(--danger)}
+.inpu{flex-wrap:wrap}
+.ferr{flex-basis:100%;font:400 13px/1.4 Barlow,sans-serif;color:var(--danger)}
+@container page (max-width:760px){.save-state{display:none}.save-state.ok,button.save-state.bad{display:inline;max-width:150px}}
 .bp{--canvas:#0E1012;--surface:#171B1F;--raised:#242B33;--wash:#33200F;--ink:#F2F5F7;--muted:#949CA3;--disabled:#4A5158;--line:#2F373E;--accent:#F36D21;--accent-ink:#FF9455;--on-accent:#0E1012;--danger:#D24A3F;--ok:#34C759;--ok-wash:#12301E;--pending:#FF9500;--c-flow:#F36D21;--c-return:#5B9BEF;--c-set:#F2F5F7;--c-flame:#FF9500;--c-base:#3A434C;--c-hw:#B08CF0;--danger-wash:#3A1714;--c-open-wash:#16263D;--c-fsup:#E0B84A;--c-fret:#4FB3A0;
 min-height:100%;background:var(--canvas);color:var(--ink);font:400 14px/1.5 Barlow,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .bp.light{--canvas:#EFF1EE;--surface:#FFFFFF;--raised:#E4E7E2;--wash:#FFE4D4;--ink:#14171A;--muted:#636A65;--disabled:#A8ADA6;--line:#C7CCC6;--accent-ink:#C9560F;--on-accent:#FFFFFF;--danger:#C0392B;--ok:#147A4D;--ok-wash:#DFF7EB;--c-return:#2E6FE0;--c-set:#14171A;--c-flame:#D97A00;--c-base:#C9CEC8;--c-hw:#7A4FD0;--danger-wash:#FBE3E0;--c-open-wash:#E3ECFB;--c-fsup:#A8780A;--c-fret:#1F8A75}
@@ -588,6 +605,36 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 `;
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---- Settings kit, shared by the Boiler and Underfloor heating pages -------------------------
+const LOST = "Lost the connection to Home Assistant, reconnecting…";
+// Home Assistant rejects in several shapes: {code, message}, {error: {code, message}}, a number.
+const errText = (err) => {
+  if (err == null) return "Something went wrong.";
+  if (typeof err === "string") return err;
+  const msg = err.message || err.error?.message || "";
+  if (err === 3 || err.code === 3 || err.error?.code === 3 || /connection lost/i.test(msg)) return LOST;
+  return msg || (typeof err.code === "string" ? err.code : "") || "Home Assistant refused the request.";
+};
+const errCode = (err) => (typeof err?.code === "string" ? err.code : typeof err?.error?.code === "string" ? err.error.code : "");
+// Unsaved changes = leaves of the draft that differ from what is saved; changing one back makes it 0.
+const countDiff = (a, b) => {
+  if (a === b) return 0;
+  const oa = a !== null && typeof a === "object", ob = b !== null && typeof b === "object";
+  if (!oa || !ob) return (a ?? null) === (b ?? null) || (a != null && b != null && Number(a) === Number(b) && !isNaN(Number(a))) ? 0 : 1;
+  if (Array.isArray(a) || Array.isArray(b)) return JSON.stringify(a) === JSON.stringify(b) ? 0 : 1;
+  let n = 0;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) n += countDiff(a[k], b[k]);
+  return n;
+};
+const TABS = { now: "Now", history: "History", settings: "Settings" };
+const tabFromHash = () => TABS[(location.hash || "").slice(1).toLowerCase()] || null;
+// − / + around a number input. step, min and max are in the units shown.
+const stepperHtml = (inputHtml, { min = null, max = null, value = null, err = "" } = {}) => {
+  const v = value === "" || value == null ? null : Number(value);
+  return `<span class="stp${err ? " err" : ""}"><button type="button" class="sb" data-sb="-1" aria-label="Less"${v != null && min != null && v <= min ? " disabled" : ""}>−</button>${inputHtml}<button type="button" class="sb" data-sb="1" aria-label="More"${v != null && max != null && v >= max ? " disabled" : ""}>+</button></span>`;
+};
+const ferrHtml = (err) => (err ? `<span class="ferr" role="alert">${esc(err)}</span>` : "");
 const f1 = (v) => (v == null ? "—" : Number(v).toFixed(1));
 const hhmm = (t) => {
   const d = new Date(t * 1000);
@@ -683,7 +730,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   constructor() {
     super();
     this._root = this.attachShadow({ mode: "open" });
-    this._s = { tab: "Now", setup: null, openInfo: null, hidden: new Set(), cross: null, askRange: 24, askCross: null, askOpen: false, askConfirm: false, period: null, cmp: { preset: "previous" }, rp: null, draft: null };
+    this._s = { tab: tabFromHash() || "Now", setup: null, openInfo: null, hidden: new Set(), cross: null, askRange: 24, askCross: null, askOpen: false, askConfirm: false, period: null, cmp: { preset: "previous" }, rp: null, draft: null };
     this._data = null;
     this._history = null;
     this._hchart = null;
@@ -694,9 +741,14 @@ class UnderfloorHeatingPage extends HTMLElement {
     this._views = {};
     this._root.addEventListener("click", (e) => {
       if (this._dragMoved) { this._dragMoved = false; e.preventDefault(); return; } // a drag is not a tap
+      const sb = e.target.closest(".sb");
+      if (sb) { if (e.detail === 0) this._stepBy(sb, Number(sb.dataset.sb)); return; }
       this._click(e);
     });
-    this._root.addEventListener("pointerdown", (e) => this._chartDown(e));
+    this._root.addEventListener("pointerdown", (e) => { if (e.target.closest(".sb")) this._holdStart(e); else this._chartDown(e); });
+    for (const ev of ["pointerup", "pointercancel", "pointerleave"]) this._root.addEventListener(ev, () => this._holdStop());
+    this._onHash = () => { const t = tabFromHash(); if (t && t !== this._s.tab) this._set({ tab: t }); };
+    this._fieldErr = null;
     this._root.addEventListener("pointermove", (e) => this._chartMove(e));
     this._root.addEventListener("pointerup", (e) => this._chartUp(e));
     this._root.addEventListener("pointercancel", (e) => this._chartUp(e));
@@ -721,11 +773,14 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   connectedCallback() {
     installFonts();
+    window.addEventListener("hashchange", this._onHash);
     if (this._hass) this._connect();
     this._render();
   }
 
   disconnectedCallback() {
+    window.removeEventListener("hashchange", this._onHash);
+    this._holdStop();
     if (this._unsub) this._unsub.then((u) => u()).catch(() => {});
     this._unsub = null;
   }
@@ -734,8 +789,10 @@ class UnderfloorHeatingPage extends HTMLElement {
     if (this._unsub) return;
     this._unsub = this._hass.connection.subscribeMessage((data) => {
       this._data = data;
+      if (this._error === LOST) this._error = null;
       if (!this._editing()) this._render();
     }, { type: "underfloor_heating/subscribe" });
+    if (this._s.tab === "History") { this._loadHistory(); this._loadChart(); } // opened on #history
     await this._loadSettings();
   }
 
@@ -744,7 +801,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       this._settings = await this._hass.callWS({ type: "underfloor_heating/settings/get" });
       if (this._s.tab === "Settings" || this._s.setup) this._draft = JSON.parse(JSON.stringify(this._settings));
     } catch (err) {
-      this._error = err.message || String(err);
+      this._error = errText(err);
     }
     this._render();
   }
@@ -756,6 +813,9 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _set(patch) {
     Object.assign(this._s, patch);
+    if (patch.tab && location.hash.slice(1).toLowerCase() !== patch.tab.toLowerCase()) {
+      try { history.replaceState(history.state, "", location.pathname + location.search + "#" + patch.tab.toLowerCase()); } catch (_e) { /* an embedding that forbids it */ }
+    }
     if (patch.period) { delete this._views.mani; this._hchart = null; this._s.cross = null; }
     if (patch.tab === "History" || patch.period || patch.cmp) this._loadHistory();
     if (patch.tab === "History" || patch.period) this._loadChart();
@@ -768,7 +828,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       this._error = null;
       return await this._hass.callWS(msg);
     } catch (err) {
-      this._error = err.message || String(err);
+      this._error = errText(err);
       this._render();
       return null;
     }
@@ -884,6 +944,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "ask-confirm") this._set({ askConfirm: v === "1" });
     else if (act === "ask-check") { this._s.askConfirm = false; this._ws({ type: "underfloor_heating/ask/check", start: v === "start" }).then(() => this._render()); }
     else if (act === "ask-mode" && this._draft) { const st = this._draft.settings; st.ask_mode = v; if (v === "fixed" && st.ask_fixed == null) st.ask_fixed = this._data?.ask?.fixed ?? st.mixing + st.floor_margin; this._render(); }
+    else if (act === "goto-err") this._gotoErr();
     else if (act === "loop") { const [n, mode] = v.split(":"); this._ws({ type: "underfloor_heating/loop/set", n: Number(n), mode }); }
     else if (act === "all-auto") this._ws({ type: "underfloor_heating/loops/auto" });
     else if (act === "pump-on") this._ws({ type: "underfloor_heating/pump/power_on" });
@@ -901,6 +962,109 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "setup-open") { e.preventDefault(); this._draft = this._settings ? JSON.parse(JSON.stringify(this._settings)) : null; this._s.setup = null; this._s.guide = null; this._goStep(this._nextStep()); }
     else if (act === "setup-exit") { e.preventDefault(); this._ws({ type: "underfloor_heating/setup/restore" }); this._set({ setup: null }); }
     else this._clickMore(act, v, el);
+  }
+
+
+  // ---- settings kit: save bar, steppers, field errors, tab in the address ----------------------
+
+  _dirty() {
+    return this._draft && this._settings ? countDiff(this._draft, this._settings) : 0;
+  }
+
+  _saveBar() {
+    const n = this._dirty();
+    const fe = this._fieldErr;
+    const saved = this._savedAt && Date.now() - this._savedAt < 3000 && !n;
+    const state = fe ? `<button type="button" class="save-state bad" id="save-state" data-act="goto-err">1 problem — ${esc(fe.msg)}</button>`
+      : `<span class="save-state${n ? " dirty" : saved ? " ok" : ""}" id="save-state">${n ? `${n} unsaved change${n === 1 ? "" : "s"}` : saved ? "✓ Saved" : "No unsaved changes"}</span>`;
+    const off = n ? "" : " disabled";
+    return `${state}<button class="btn quiet" id="revert-btn" data-act="revert"${off}>Revert</button><button class="btn primary" id="save-btn" data-act="save"${off}>Save</button>`;
+  }
+
+  _refreshSaveBar() {
+    // While typing: patch the count and the buttons only, so the focused field is left alone.
+    const st = this._root.getElementById("save-state");
+    if (!st || this._fieldErr) return;
+    const n = this._dirty();
+    st.textContent = n ? `${n} unsaved change${n === 1 ? "" : "s"}` : "No unsaved changes";
+    st.className = "save-state" + (n ? " dirty" : "");
+    for (const id of ["revert-btn", "save-btn"]) { const b = this._root.getElementById(id); if (b) b.disabled = !n; }
+  }
+
+  _fieldErrFor(field) {
+    return this._fieldErr && this._fieldErr.field === field ? this._fieldErr.msg : "";
+  }
+
+  _gotoErr() {
+    const fe = this._fieldErr;
+    if (!fe) return;
+    const el = this._root.querySelector(`[data-field="${CSS.escape(fe.field)}"]`);
+    (el?.closest(".field, .row, td, div") || this._root.querySelector(".notice.error"))?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (el) setTimeout(() => el.focus({ preventScroll: true }), 300);
+  }
+
+  _checkLimits() {
+    // The page knows each field's limits; refuse before asking the server, at the field.
+    for (const el of this._root.querySelectorAll("input[data-field]")) {
+      const raw = el.value.trim();
+      if (raw === "" && el.dataset.nullable) continue;
+      const v = Number(raw), min = el.getAttribute("min"), max = el.getAttribute("max");
+      const label = el.getAttribute("aria-label") || "This value";
+      if (raw === "" || !Number.isFinite(v)) {
+        if (el.getAttribute("inputmode") === "decimal" || el.type === "number") return { field: el.dataset.field, msg: `${label}: enter a number` };
+        continue;
+      }
+      if ((min !== null && v < Number(min)) || (max !== null && v > Number(max))) {
+        return { field: el.dataset.field, msg: `${label}: ${min !== null && max !== null ? `${min}–${max}` : min !== null ? `at least ${min}` : `at most ${max}`}` };
+      }
+    }
+    return null;
+  }
+
+  _refused(err) {
+    const code = errCode(err);
+    if (code.startsWith("invalid:")) {
+      this._fieldErr = { field: code.slice(8), msg: errText(err) };
+      this._error = null;
+      this._openFieldFor?.(this._fieldErr.field);
+    } else {
+      this._error = errText(err);
+    }
+    this._render();
+    requestAnimationFrame(() => this._gotoErr());
+  }
+
+  _stepBy(btn, dir) {
+    const input = btn.parentElement.querySelector("input");
+    if (!input || input.disabled) return;
+    const step = Number(input.getAttribute("step")) || 1;
+    const min = input.getAttribute("min"), max = input.getAttribute("max");
+    const cur = input.value.trim() === "" ? (min !== null ? Number(min) : 0) : Number(input.value);
+    if (!Number.isFinite(cur)) return;
+    const dec = (String(step).split(".")[1] || "").length;
+    let v = Math.round((cur + dir * step) / step) * step;
+    if (min !== null) v = Math.max(v, Number(min));
+    if (max !== null) v = Math.min(v, Number(max));
+    input.value = v.toFixed(dec);
+    this._input({ target: input, type: "change" });
+  }
+
+  _holdStart(e) {
+    const btn = e.target.closest(".sb");
+    if (!btn || btn.disabled) return;
+    e.preventDefault();
+    const dir = Number(btn.dataset.sb);
+    this._holdStop();
+    this._stepBy(btn, dir);
+    this._hold = setTimeout(() => { this._hold = setInterval(() => {
+      const again = this._root.contains(btn) ? btn : null;
+      if (!again || again.disabled) return this._holdStop();
+      this._stepBy(again, dir);
+    }, 90); }, 450);
+  }
+
+  _holdStop() {
+    if (this._hold) { clearTimeout(this._hold); clearInterval(this._hold); this._hold = null; }
   }
 
   // ---- shared pieces --------------------------------------------------
@@ -979,7 +1143,7 @@ class UnderfloorHeatingPage extends HTMLElement {
         <span class="small hide-sm">Step ${this._s.setup} of 4</span><button class="btn quiet" data-act="setup-exit">Finish later</button></div>`;
     }
     const right = this._s.tab === "Settings"
-      ? `<button class="btn quiet" data-act="revert">Revert</button><button class="btn primary" data-act="save">Save</button>`
+      ? this._saveBar()
       : `<span class="small hide-sm">Manifold · ${this._data?.loops?.length || 6} loops</span>${this._data && !this._setupComplete() ? `<button class="btn" data-act="setup-open">${this._finished().size ? "Continue setup" : "Set up"}</button>` : ""}`;
     return `<div class="appbar"><span class="mark"></span><div class="appname">Underfloor heating</div><span class="${STATUS_PILL[status] || "status offline"}">${esc(label)}</span><span class="spacer"></span>${right}</div>`;
   }
@@ -1207,7 +1371,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       const res = await this._hass.callWS({ type: "underfloor_heating/ask/chart", hours });
       if (this._achartFor === hours) this._achart = res;
     } catch (err) {
-      if (this._achartFor === hours) this._achart = { error: err.message || String(err) };
+      if (this._achartFor === hours) this._achart = { error: errText(err) };
     }
     this._render();
   }
@@ -1333,7 +1497,7 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _clickMore(act, v, el) {
     const d = this._draft;
-    if (act === "revert") { this._draft = JSON.parse(JSON.stringify(this._settings)); this._error = null; this._render(); }
+    if (act === "revert") { this._root.activeElement?.blur(); this._draft = JSON.parse(JSON.stringify(this._settings)); this._error = null; this._fieldErr = null; Object.assign(this._s, { editLoop: null, pk: null, askConfirm: false, newRoom: false }); this._render(); }
     else if (act === "save") this._save();
     else if (act === "vtype" && d) { const [n, t] = v.split(":"); if (n === "all") Object.values(d.loops).forEach((l) => { l.valve_type = t; }); else d.loops[n].valve_type = t; this._render(); }
     else if (act === "order" && d) {
@@ -1544,17 +1708,17 @@ class UnderfloorHeatingPage extends HTMLElement {
     return `${this._head("Pump", "The pump's speed and the mixing valve are set by hand on the manifold. The module can't read them, so enter what the dials show.")}
       <section><div class="sl">Settings on the manifold</div><div class="band"><div class="row tall formrow"><div class="form2">
         <div><div class="lbl">Pump speed</div><div class="seg">${[1, 2, 3].map((n) => `<button class="${s.pump_speed === n ? "on" : ""}" data-act="speed" data-v="${n}">${n}</button>`).join("")}</div><div class="small">The switch on the pump body; the module can't read it. Flow and heat estimates use this speed. Calibration measures all three, so changing it later needs no new calibration.</div></div>
-        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. The boiler is asked for warmer water than this; how much warmer is worked out from the recorded floor water.</div></div></div></div></div></section>
+        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, min: 20, max: 55, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. The boiler is asked for warmer water than this; how much warmer is worked out from the recorded floor water.</div></div></div></div></div></section>
       <section><div class="sl">Timing</div><div class="band"><div class="row tall formrow"><div class="form2">
-        <div><div class="lbl">Start the pump after the first valve opens</div><span class="inpu">${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, unit: "min", aria: "Start delay" })}<button class="btn sm" data-act="measure" ${measuring ? "disabled" : ""}>Measure</button></span><div class="small">Valve actuators take 2–4 min to open. Starting earlier pushes against shut valves.${measured ? ` Last measured: ${dur(measured)}.` : ""}</div></div>
-        <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, unit: "min", aria: "Stop delay" })}<div class="small">Lets the actuator finish closing with water still moving.</div></div></div></div>
+        <div><div class="lbl">Start the pump after the first valve opens</div><span class="inpu">${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, min: 0, max: 15, unit: "min", aria: "Start delay" })}<button class="btn sm" data-act="measure" ${measuring ? "disabled" : ""}>Measure</button></span><div class="small">Valve actuators take 2–4 min to open. Starting earlier pushes against shut valves.${measured ? ` Last measured: ${dur(measured)}.` : ""}</div></div>
+        <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, min: 0, max: 15, unit: "min", aria: "Stop delay" })}<div class="small">Lets the actuator finish closing with water still moving.</div></div></div></div>
         ${measuring ? `<div class="notice"><div class="grow"><b>Measuring — open loop 1 from the Now tab, or wait for any loop to open.</b> Watch the actuator. Press Done when its pin is fully out (or the supply pipe of the loop turns warm).</div><button class="btn sm primary" data-act="measure-done">Done</button></div>` : ""}</div></section>
       <section><div class="sl codeline">Minimum times${minInfo} <span class="est">— for every loop</span></div><div class="band"><div class="row tall formrow"><div class="form2">
-        <div><div class="lbl">A loop stays open at least</div>${this._num("settings.min_open_s", s.min_open_s, { scale: 60, unit: "min", aria: "Minimum open" })}<div class="small">A cold floor takes 2 h or more to feel warm, so faster switching changes nothing you'd notice.</div></div>
-        <div><div class="lbl">A loop stays closed at least</div>${this._num("settings.min_closed_s", s.min_closed_s, { scale: 60, unit: "min", aria: "Minimum closed" })}<div class="small">Stops the valves and the pump chattering around the target.</div></div></div></div></div></section>
+        <div><div class="lbl">A loop stays open at least</div>${this._num("settings.min_open_s", s.min_open_s, { scale: 60, step: 5, min: 0, max: 480, unit: "min", aria: "Minimum open" })}<div class="small">A cold floor takes 2 h or more to feel warm, so faster switching changes nothing you'd notice.</div></div>
+        <div><div class="lbl">A loop stays closed at least</div>${this._num("settings.min_closed_s", s.min_closed_s, { scale: 60, step: 5, min: 0, max: 480, unit: "min", aria: "Minimum closed" })}<div class="small">Stops the valves and the pump chattering around the target.</div></div></div></div></div></section>
       <section><div class="sl codeline">Supply guard${guardInfo} <span class="est">— in case the mixing valve fails</span></div><div class="band"><div class="row tall formrow"><div class="form2">
-        <div><div class="lbl">Warn when supply is above</div>${this._num("settings.guard_warn", s.guard_warn, { step: 0.5, unit: "°C", aria: "Warning" })}<div class="small">Mixing valve ${s.mixing} °C + ${s.guard_warn - s.mixing}.</div></div>
-        <div><div class="lbl">Close every loop above</div>${this._num("settings.guard_cut", s.guard_cut, { step: 0.5, unit: "°C", aria: "Cut-off" })}<div class="small">Mixing valve + ${s.guard_cut - s.mixing}. Loops reopen once supply is back under the warning level.</div></div></div></div></div></section>`;
+        <div><div class="lbl">Warn when supply is above</div>${this._num("settings.guard_warn", s.guard_warn, { step: 0.5, min: 25, max: 75, unit: "°C", aria: "Warning" })}<div class="small">Mixing valve ${s.mixing} °C + ${s.guard_warn - s.mixing}.</div></div>
+        <div><div class="lbl">Close every loop above</div>${this._num("settings.guard_cut", s.guard_cut, { step: 0.5, min: 25, max: 75, unit: "°C", aria: "Cut-off" })}<div class="small">Mixing valve + ${s.guard_cut - s.mixing}. Loops reopen once supply is back under the warning level.</div></div></div></div></div></section>`;
   }
 
   _valveTiles(data, loops) {
@@ -1605,7 +1769,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       ? `<span class="inpu"><button class="btn primary" data-act="cal-start">${part === "one" ? `Start — open loop ${cl}, close the rest` : "Start — open all six"}</button></span>`
       : done
       ? `<span class="pumpchk"><span class="seg" role="group" aria-label="Pump speed to run">${[1, 2, 3].map((x) => `<button class="${s.pump_speed === x ? "on" : ""}" data-act="cal-run" data-v="${x}">${x}</button>`).join("")}</span>${this._s.runSaved ? `<span class="status online">Saved to Settings</span>` : ""}</span>`
-      : `<span class="inpu"><input id="lpm" class="inp" type="number" step="0.1" min="0" inputmode="decimal" placeholder="0.0" aria-label="Litres per minute"><span class="small">l/min</span><button class="btn sm primary${wait ? " off" : ""}" data-act="cal-save"${wait ? ' aria-disabled="true"' : ""}>${wait ? "Waiting for the valves…" : "Save reading"}</button><button class="btn sm quiet" data-act="cal-skip">Skip</button></span>`;
+      : `<span class="inpu">${stepperHtml(`<input id="lpm" class="inp" type="number" step="0.1" min="0" inputmode="decimal" placeholder="0.0" aria-label="Litres per minute">`, { min: 0 })}<span class="small">l/min</span><button class="btn sm primary${wait ? " off" : ""}" data-act="cal-save"${wait ? ' aria-disabled="true"' : ""}>${wait ? "Waiting for the valves…" : "Save reading"}</button><button class="btn sm quiet" data-act="cal-skip">Skip</button></span>`;
     const row = (name, base) => `<tr><td class="part">${esc(name)}</td>${CAL_ORDER.map((k, j) => {
       const at = base + j, val = this._calValue(at), cur = at === i;
       return `<td class="num${cur ? " cur" : val == null ? " pend" : ""}">${cur ? (started ? "reading…" : "next") : val == null ? "—" : f1(val)}</td>`;
@@ -1651,25 +1815,42 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (el.type === "range") { o[key] = Number(el.value); this._render(); return; }
     else if (el.type === "number") {
       const n = Number(el.value);
-      if (el.value === "" && el.dataset.nullable) { o[key] = null; return; }
+      if (el.value === "" && el.dataset.nullable) { o[key] = null; this._refreshSaveBar(); return; }
       if (el.value === "" || !Number.isFinite(n)) return;
       o[key] = n * Number(el.dataset.scale || 1);
     } else o[key] = el.value.trim() || (el.dataset.nullable ? null : "");
+    if (this._fieldErr && this._fieldErr.field === el.dataset.field) { this._fieldErr = null; this._render(); return; }
     if (e.type === "change") this._render();
+    else this._refreshSaveBar();
   }
 
   async _save() {
-    const saved = await this._ws({ type: "underfloor_heating/settings/save", config: this._draft });
-    if (saved) {
+    const bad = this._checkLimits();
+    if (bad) { this._fieldErr = bad; this._render(); requestAnimationFrame(() => this._gotoErr()); return; }
+    try {
+      this._error = null;
+      const saved = await this._hass.callWS({ type: "underfloor_heating/settings/save", config: this._draft });
       this._settings = saved;
       this._draft = JSON.parse(JSON.stringify(saved));
+      this._fieldErr = null;
+      this._savedAt = Date.now();
+      setTimeout(() => this._render(), 3100);
       this._render();
+    } catch (err) {
+      this._refused(err);
     }
+  }
+
+  _openFieldFor(field) {
+    const m = /^loops\.(\d)\./.exec(field);
+    if (m) this._s.editLoop = Number(m[1]);
   }
 
   _num(field, value, { scale = 1, step = 1, min = null, max = null, unit = "", aria = "", nullable = false } = {}) {
     const shown = value == null ? "" : Math.round((value / scale) * 100) / 100;
-    return `<span class="inpu"><input class="inp num" type="number" inputmode="decimal" step="${step}"${nullable ? " data-nullable=1" : ""}${min != null ? ` min="${min}"` : ""}${max != null ? ` max="${max}"` : ""} data-field="${field}" data-scale="${scale}" value="${shown}" aria-label="${esc(aria)}"><span class="small">${unit}</span></span>`;
+    const input = `<input class="inp num" type="number" inputmode="decimal" step="${step}"${nullable ? " data-nullable=1" : ""}${min != null ? ` min="${min}"` : ""}${max != null ? ` max="${max}"` : ""} data-field="${field}" data-scale="${scale}" value="${shown}" aria-label="${esc(aria)}">`;
+    const err = this._fieldErrFor(field);
+    return `<span class="inpu">${stepperHtml(input, { min, max, value: shown, err })}<span class="small">${unit}</span>${ferrHtml(err)}</span>`;
   }
 
   _text(field, value, aria, { nullable = false, placeholder = "" } = {}) {
@@ -1756,13 +1937,13 @@ class UnderfloorHeatingPage extends HTMLElement {
       ${this._entityRow("Pump plug", "The smart plug that powers the manifold pump. Without one the pump runs on its own and is shown as not controlled.", "plug", "settings.pump_plug", s.pump_plug, "plug", { clearable: true, optional: true })}
       <div class="row tall formrow"><div class="form2">
         <div><div class="lbl">Speed setting on the pump</div><div class="seg" role="group">${[1, 2, 3].map((n) => `<button class="${s.pump_speed === n ? "on" : ""}" data-act="speed" data-v="${n}">${n}</button>`).join("")}</div><div class="small">Set by hand on the pump body; the module can't read it. Flow and heat estimates use this speed, and the pump-off readings while the plug is off. Changing it clears the floor water data.</div></div>
-        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. Not the floor surface, which stays much cooler. Changing it clears the floor water data, because the old numbers no longer apply.</div></div>
-        <div><div class="lbl">Start the pump after the first valve opens</div>${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, unit: "min", aria: "Start delay" })}<div class="small">Valve actuators need 2–4 min to open.${data?.setup?.actuator_measured ? ` Measured on yours: ${dur(data.setup.actuator_measured)}.` : ""}</div></div>
-        <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, unit: "min", aria: "Stop delay" })}</div>
+        <div><div class="lbl">Mixing valve setting</div>${this._num("settings.mixing", s.mixing, { step: 0.5, min: 20, max: 55, unit: "°C", aria: "Mixing valve" })}<div class="small">The temperature of the water entering the floor pipes: read it from the valve's knob. Not the floor surface, which stays much cooler. Changing it clears the floor water data, because the old numbers no longer apply.</div></div>
+        <div><div class="lbl">Start the pump after the first valve opens</div>${this._num("settings.pump_start_s", s.pump_start_s, { scale: 60, step: 0.5, min: 0, max: 15, unit: "min", aria: "Start delay" })}<div class="small">Valve actuators need 2–4 min to open.${data?.setup?.actuator_measured ? ` Measured on yours: ${dur(data.setup.actuator_measured)}.` : ""}</div></div>
+        <div><div class="lbl">Stop the pump after the last valve closes</div>${this._num("settings.pump_stop_s", s.pump_stop_s, { scale: 60, step: 0.5, min: 0, max: 15, unit: "min", aria: "Stop delay" })}</div>
       </div></div>
       <div class="row tall wrapsm"><div class="grow"><div>Flow through one loop · l/min</div><div class="sub">Rotameter readings through one loop. Type them here, or let Calibrate flow set the valves and the pump for you. With 2–5 loops open the module estimates between the two rows.</div></div><button class="btn sm quiet" data-act="guide" data-v="cal">${Object.keys(s.flow_one || {}).length ? "Calibrate again" : "Calibrate"}</button></div>
       <div class="tscroll"><table class="ctable"><tr><th></th>${CAL_ORDER.map((k) => `<th class="num">${k ? "Speed " + k : "Pump off"}</th>`).join("")}</tr>
-        ${[["One loop open", "flow_one"], ["All six open", "flow_all"]].map(([name, key]) => `<tr><td class="part">${name}</td>${CAL_ORDER.map((k) => { const v = s[key]?.[String(k)]; return `<td class="num${k === s.pump_speed ? " cur" : ""}">${this._num(`settings.${key}.${k}`, v, { step: 0.1, min: 0, aria: `${name} · ${k ? "speed " + k : "pump off"} · l/min`, nullable: true })}</td>`; }).join("")}</tr>`).join("")}</table></div></div></section>`);
+        ${[["One loop open", "flow_one"], ["All six open", "flow_all"]].map(([name, key]) => `<tr><td class="part">${name}</td>${CAL_ORDER.map((k) => { const v = s[key]?.[String(k)]; return `<td class="num${k === s.pump_speed ? " cur" : ""}">${this._num(`settings.${key}.${k}`, v, { step: 0.1, min: 0, max: 20, aria: `${name} · ${k ? "speed " + k : "pump off"} · l/min`, nullable: true })}</td>`; }).join("")}</tr>`).join("")}</table></div></div></section>`);
 
     sec.push(this._askSection(d, data));
 
@@ -1800,8 +1981,8 @@ class UnderfloorHeatingPage extends HTMLElement {
 
     const minInfo = this._info("s-min", "Minimum times", `Once a loop opens it stays open at least ${Math.round(s.min_open_s / 60)} min, and once it closes it stays closed at least ${Math.round(s.min_closed_s / 60)} min, even if the room crosses its target in between. A floor reacts over hours, so switching faster only wears the valves and the pump without changing comfort.`);
     sec.push(`<section><div class="sl codeline">Minimum times${minInfo} <span class="est">— for every loop</span></div><div class="band"><div class="row tall formrow"><div class="form2">
-      <div><div class="lbl">A loop stays open at least</div>${this._num("settings.min_open_s", s.min_open_s, { scale: 60, unit: "min", min: 0, aria: "Minimum time open" })}<div class="small">Frost protection and the supply guard can still close or open a loop early.</div></div>
-      <div><div class="lbl">A loop stays closed at least</div>${this._num("settings.min_closed_s", s.min_closed_s, { scale: 60, unit: "min", min: 0, aria: "Minimum time closed" })}<div class="small">Keeps valves and the manifold pump from chattering around the target.</div></div></div></div></div></section>`);
+      <div><div class="lbl">A loop stays open at least</div>${this._num("settings.min_open_s", s.min_open_s, { scale: 60, step: 5, min: 0, max: 480, unit: "min", aria: "Minimum time open" })}<div class="small">Frost protection and the supply guard can still close or open a loop early.</div></div>
+      <div><div class="lbl">A loop stays closed at least</div>${this._num("settings.min_closed_s", s.min_closed_s, { scale: 60, step: 5, min: 0, max: 480, unit: "min", aria: "Minimum time closed" })}<div class="small">Keeps valves and the manifold pump from chattering around the target.</div></div></div></div></div></section>`);
 
     // Rooms with several loops, shared loops (unchanged behaviour)
     sec.push(this._multiRoomsSection(d, data, liveLoops, liveRooms));
@@ -1809,8 +1990,8 @@ class UnderfloorHeatingPage extends HTMLElement {
 
     const guardInfo = this._info("s-guard", "Supply guard", `The mixing valve should keep floor water at ${s.mixing} °C. If it sticks, hot boiler water could reach the floor. Above the warning you get a Problems item; above the cut-off every loop closes until the supply cools again.`);
     sec.push(`<section><div class="sl codeline">Supply guard${guardInfo} <span class="est">— in case the mixing valve fails</span></div><div class="band"><div class="row tall formrow"><div class="form2">
-      <div><div class="lbl">Warn when supply is above</div>${this._num("settings.guard_warn", s.guard_warn, { step: 0.5, unit: "°C", aria: "Warning" })}<div class="small">Mixing valve ${s.mixing} °C + ${s.guard_warn - s.mixing}. Shows on Problems and as a Home Assistant problem sensor.</div></div>
-      <div><div class="lbl">Close every loop above</div>${this._num("settings.guard_cut", s.guard_cut, { step: 0.5, unit: "°C", aria: "Cut-off" })}<div class="small">Mixing valve + ${s.guard_cut - s.mixing}. Loops reopen once supply is back under the warning level for 10 min.</div></div></div></div>
+      <div><div class="lbl">Warn when supply is above</div>${this._num("settings.guard_warn", s.guard_warn, { step: 0.5, min: 25, max: 75, unit: "°C", aria: "Warning" })}<div class="small">Mixing valve ${s.mixing} °C + ${s.guard_warn - s.mixing}. Shows on Problems and as a Home Assistant problem sensor.</div></div>
+      <div><div class="lbl">Close every loop above</div>${this._num("settings.guard_cut", s.guard_cut, { step: 0.5, min: 25, max: 75, unit: "°C", aria: "Cut-off" })}<div class="small">Mixing valve + ${s.guard_cut - s.mixing}. Loops reopen once supply is back under the warning level for 10 min.</div></div></div></div>
       <div class="row"><div class="grow small">Optional hardware backup: a floor maximum-temperature thermostat on the supply pipe, wired to the boiler's Burner-off contact, stops the burner even if Home Assistant is down. The boiler then shows S.39 (contact open) or F.86 (external safety cut-out).</div></div></div></section>`);
 
     // Open windows: a switch, then the delay and a window sensor per floor room
@@ -1823,7 +2004,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     }).join("");
     sec.push(`<section><div class="sl">Open windows</div><div class="band">
       <div class="row tall"><div class="grow"><div>Pause floor loops while a window is open</div><div class="sub">Short airing doesn't close a loop: the floor keeps giving off heat either way. Frost protection still wins. Room Thermostat's window states count too, once it sends them.</div></div>${this._tog("settings.window_pause", s.window_pause, "Pause floor loops while a window is open")}</div>
-      ${s.window_pause ? `<div class="row tall formrow"><div class="form2"><div><div class="lbl">Pause after the window has been open</div>${this._num("settings.window_delay_s", s.window_delay_s, { scale: 60, unit: "min", aria: "Window delay" })}</div></div></div>
+      ${s.window_pause ? `<div class="row tall formrow"><div class="form2"><div><div class="lbl">Pause after the window has been open</div>${this._num("settings.window_delay_s", s.window_delay_s, { scale: 60, step: 1, min: 0, max: 120, unit: "min", aria: "Window delay" })}</div></div></div>
         ${winRows || `<div class="row"><div class="grow small">Assign rooms to loops to choose their window sensors.</div></div>`}` : ""}</div></section>`);
 
     // Floor surface limit: off by default, needs a floor sensor
@@ -1831,7 +2012,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const surfRows = floorRooms.map((r) => {
       const p = this._picker(`floor-${r.id}`, `rooms.${r.id}.floor_sensor`, r.floor_sensor, "temp", { clearable: true });
       return `<div class="floorrow"><div><div>${esc(r.name)}</div><div class="sub">${r.order.length > 1 ? "Loops " + r.order.join(", ") : "Loop " + r.order[0]}</div></div>
-        ${this._num(`rooms.${r.id}.surface_max`, r.surface_max, { step: 0.5, unit: "°C max", aria: `${r.name} maximum surface` })}
+        ${this._num(`rooms.${r.id}.surface_max`, r.surface_max, { step: 0.5, min: 20, max: 35, unit: "°C max", aria: `${r.name} maximum surface` })}
         <div class="fsensor"><span class="mono">${esc(r.floor_sensor || "No floor sensor · not limited")}</span><span>${p.buttons}</span></div></div>${p.panel}`;
     }).join("");
     sec.push(`<section><div class="sl codeline">Floor surface limit${surfInfo} <span class="est">— optional, needs a floor sensor</span></div><div class="band">
@@ -1882,7 +2063,7 @@ class UnderfloorHeatingPage extends HTMLElement {
           ${r.order.map((n, i) => `<div class="orow"><span class="idx">${i + 1}</span><div>${esc(fullName(d.loops[String(n)]))}<span class="role${i < r.most_open ? " lead" : ""}">${i < r.most_open ? "Leading" : "Standby"}</span></div>
             <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="${r.id}:${i}:-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="${r.id}:${i}:1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
           <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`rooms.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
-            <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>
+            <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, min: 0.1, max: 5, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, min: 0.5, max: 12, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>
           <div class="row"><div class="grow"><div class="codeline">Rotate leading loops daily${rotInfo}</div><div class="sub">${s.rotate ? "On: the order shifts by one each night." : "Off by default. The same loops lead every day."}</div></div>${this._tog("settings.rotate", s.rotate, "Rotate leading loops daily")}</div></div>`;
       }).join("")}</section>`);
     }
@@ -1910,7 +2091,7 @@ class UnderfloorHeatingPage extends HTMLElement {
           <div class="row tall formrow"><div class="form2"><div><div class="lbl">Who opens and closes loop ${l.n}</div><div class="seg" role="group">${[["automatic", "Automatic"], ["chosen", "Choose"]].map(([k, label]) =>
             `<button class="${sh.roles === k ? "on" : ""}" data-act="roles" data-v="${l.n}:${k}">${label}</button>`).join("")}</div>
             <div class="small">${sh.roles === "chosen" ? "You pick the rooms. The loop opens while the first is below its target and closes when the second reaches its own." : "The coldest room opens the loop and the warmest can close it. Roles move by themselves."}</div></div>
-            <div><div class="lbl">Close early when any room is over its target by</div>${this._num(`shared.${l.n}.margin`, sh.margin, { step: 0.1, unit: "°C", aria: "Close-early margin" })}<div class="small">Keeps the warmest room from overheating while the coldest one catches up.</div></div>
+            <div><div class="lbl">Close early when any room is over its target by</div>${this._num(`shared.${l.n}.margin`, sh.margin, { step: 0.1, min: 0.1, max: 5, unit: "°C", aria: "Close-early margin" })}<div class="small">Keeps the warmest room from overheating while the coldest one catches up.</div></div>
             ${sh.roles === "chosen" ? pick("opener", "Room that opens the loop", sh.opener) + pick("closer", "Room that closes the loop", sh.closer) : ""}</div></div></div>`;
       }).join("")}</section>`);
     }
@@ -2114,7 +2295,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     try {
       this._history = await this._hass.callWS(msg);
     } catch (err) {
-      this._error = err.message || String(err);
+      this._error = errText(err);
     }
     this._render();
   }
@@ -2127,7 +2308,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       const res = await this._hass.callWS({ type: "underfloor_heating/chart", start: p.start, end: p.end });
       if (this._chartFor === want) this._hchart = res; // a slower answer for an older period is dropped
     } catch (err) {
-      if (this._chartFor === want) this._hchart = { error: err.message || String(err) };
+      if (this._chartFor === want) this._hchart = { error: errText(err) };
     }
     this._render();
   }
