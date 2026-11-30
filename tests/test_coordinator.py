@@ -178,6 +178,7 @@ async def test_exercise_moves_each_loop_out_of_season(hass, house, ufh, freezer)
     assert runtime.store.exercise_last is not None and c.exercise is None
 
 
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")  # three minutes that stay on one day
 async def test_day_stats_accumulate(hass, house, ufh, freezer):
     runtime = rt(hass, ufh)
     await advance(hass, freezer, 3)
@@ -250,7 +251,7 @@ async def test_check_steps_through_its_plan_while_a_loop_is_open(hass, house, uf
     await c.start_check()
     assert c.ask_check["plan"] == [39, 40, 42, 44, 46]
     assert calls[-1][1]["flow"] == 39
-    await advance(hass, freezer, 31)
+    await advance(hass, freezer, 36)  # 5 min settling, then 30 min of floor water
     assert calls[-1][1]["flow"] == 40
     for loop in (1, 5, 6):  # every loop closed: the check waits
         await c.set_loop(loop, "closed")
@@ -258,9 +259,96 @@ async def test_check_steps_through_its_plan_while_a_loop_is_open(hass, house, uf
     assert c.ask_check["i"] == 1
     for loop in (1, 5, 6):
         await c.set_loop(loop, "open")
-    await advance(hass, freezer, 130)
+    await advance(hass, freezer, 150)
     assert c.ask_check is None  # done: worked out again
     assert runtime.store.ask["computed_at"] is not None
+
+
+async def test_check_step_counts_only_settled_time(hass, house, ufh, freezer):
+    """5 min settling after the asked value changes, like the working-out: 30 min usable needs 35."""
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    await c.start_check()
+    await advance(hass, freezer, 33)
+    assert c.ask_check["i"] == 0
+    await advance(hass, freezer, 4)
+    assert c.ask_check["i"] == 1
+
+
+async def test_check_step_settles_again_when_a_loop_opens(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    await c.start_check()
+    await advance(hass, freezer, 20)  # 15 min counted
+    for loop in (1, 5, 6):
+        await c.set_loop(loop, "closed")
+    await advance(hass, freezer, 10)
+    for loop in (1, 5, 6):
+        await c.set_loop(loop, "open")
+    await advance(hass, freezer, 21)  # 3 min opening, 5 min settling, then 13 more: 28
+    assert c.ask_check["i"] == 0
+    await advance(hass, freezer, 4)
+    assert c.ask_check["i"] == 1
+
+
+async def test_check_step_waits_for_the_pump(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    hass.states.async_set("switch.manifold_pump_plug", "unavailable")
+    runtime.store.config = replace(runtime.store.config, settings=replace(
+        runtime.store.config.settings, pump_plug="switch.manifold_pump_plug"))
+    await c.start_check()
+    await advance(hass, freezer, 45)
+    assert c.ask_check["i"] == 0  # the plug says nothing: the pump may be off
+    hass.states.async_set("switch.manifold_pump_plug", "on")
+    await advance(hass, freezer, 32)
+    assert c.ask_check["i"] == 1
+
+
+async def test_check_step_ignores_time_out_of_season(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, season=False))
+    await c.start_check()
+    await advance(hass, freezer, 45)
+    assert c.ask_check["i"] == 0  # nothing asked of the boiler: nothing learned
+
+
+async def test_check_step_ignores_the_summer_exercise(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    await c.start_check()
+    await c.run_exercise()
+    await advance(hass, freezer, 45)
+    assert c.ask_check["i"] == 0
+
+
+async def test_asked_temperature_read_from_the_linked_boiler(hass, house, ufh):
+    from homeassistant.helpers import entity_registry as er
+
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    reg = er.async_get(hass)
+    linked = reg.async_get_or_create("sensor", "ebus_boiler", "boiler-entry_flow_request").entity_id
+    reg.async_get_or_create("sensor", "ebus_boiler", "other-entry_flow_request")
+    assert "asked" not in c._ask_ids()  # two boilers, none linked: neither is guessed
+    runtime.store.links["ebus_boiler"] = Link("boiler-entry", "0.1.11")
+    assert c._ask_ids()["asked"] == linked
+    runtime.store.links["ebus_boiler"] = Link("gone-entry", "0.1.11")
+    assert "asked" not in c._ask_ids()
+
+
+async def test_asked_temperature_from_the_only_boiler_when_unlinked(hass, house, ufh):
+    from homeassistant.helpers import entity_registry as er
+
+    c = rt(hass, ufh).coordinator
+    only = er.async_get(hass).async_get_or_create("sensor", "ebus_boiler", "boiler-entry_flow_request").entity_id
+    assert c._ask_ids()["asked"] == only
 
 
 async def test_stopping_a_check_goes_back_to_the_worked_out_value(hass, house, ufh):

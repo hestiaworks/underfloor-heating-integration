@@ -31,7 +31,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from . import diagnostics, rooms as room_logic
-from .asking import CHECK_STEP_S, any_open, check_plan, decide as work_out, flags, levels_from, numbers
+from .asking import CHECK_STEP_S, SETTLE_S, any_open, check_plan, decide as work_out, flags, levels_from, numbers
 from .const import (
     DOMAIN,
     FLOOR_LABEL,
@@ -524,13 +524,20 @@ class UfhCoordinator:
         ids = {"supply": cfg.supply}
         if cfg.settings.pump_plug:
             ids["pump"] = cfg.settings.pump_plug
+        boilers: list = []
         for entry in er.async_get(self.hass).entities.values():
             if entry.platform == "ebus_boiler" and entry.unique_id.endswith("_flow_request"):
-                ids["asked"] = entry.entity_id
+                boilers.append(entry)
             elif entry.platform == DOMAIN and entry.config_entry_id == self.entry.entry_id:
                 for n in cfg.loops:
                     if entry.unique_id == f"{self.entry.entry_id}_loop_{n}_valve":
                         ids[f"v{n}"] = entry.entity_id
+        # The linked boiler's request; unlinked, the only one there is. Never a guess among several.
+        link = self.store.links.get("ebus_boiler")
+        if link is not None:
+            boilers = [b for b in boilers if b.unique_id == f"{link.entry_id}_flow_request"]
+        if len(boilers) == 1:
+            ids["asked"] = boilers[0].entity_id
         return ids
 
     async def work_out_ask(self) -> None:
@@ -573,7 +580,8 @@ class UfhCoordinator:
             return False
         now = self._now()
         plan = check_plan(self.asked_flow(), s.mixing, s.ask_max)
-        self.ask_check = {"plan": plan, "i": 0, "held": 0.0, "last": now, "started": now}
+        self.ask_check = {"plan": plan, "i": 0, "held": 0.0, "last": now, "started": now,
+                          "calm_from": now + SETTLE_S, "open": False, "counting": False}
         log_decision(self.hass, self.store, "Check started",
                      f"Asking {', '.join(f'{v:g}' for v in plan)} °C in turn, {CHECK_STEP_S // 60} min each")
         await self.evaluate("check started")
@@ -591,19 +599,36 @@ class UfhCoordinator:
             await self.evaluate("check stopped")
 
     def _advance_check(self, now: float) -> None:
+        """Count the time since the last pass the way the working-out does (asking.levels_from):
+        the floor asking this step's value, a loop open, the pump on if there is a plug, and
+        5 min after the asked value changed or a loop opened."""
         c = self.ask_check
         if c is None:
             return
-        dt = min(max(now - c["last"], 0), 120)
+        lo = max(c["last"], c["calm_from"], now - 120)
+        if c["counting"] and now > lo:
+            c["held"] += now - lo
         c["last"] = now
-        if any(v == "open" for v in self.valves.values()):
-            c["held"] += dt
         if c["held"] >= CHECK_STEP_S:
             c["i"] += 1
             c["held"] = 0.0
+            c["calm_from"] = now + SETTLE_S  # the asked value changes now
             if c["i"] >= len(c["plan"]):
                 c["i"] = len(c["plan"]) - 1
                 self.background(self.stop_check(finished=True), "finish the check")
+
+    def _check_state(self, now: float) -> None:
+        """What holds from this pass until the next: does it count towards the step?"""
+        c = self.ask_check
+        if c is None:
+            return
+        is_open = any(v == "open" for v in self.valves.values())
+        if is_open and not c["open"]:
+            c["calm_from"] = max(c["calm_from"], now + SETTLE_S)
+        c["open"] = is_open
+        pump_ok = not self.store.config.settings.pump_plug or self.pump_on is True
+        c["counting"] = (is_open and pump_ok and self.exercise is None and self.request_at is not None
+                         and self.request_flow == c["plan"][c["i"]])
 
     def check_info(self) -> dict[str, Any] | None:
         c = self.ask_check
@@ -615,8 +640,14 @@ class UfhCoordinator:
                 "ends": self._now() + left}
 
     async def _floor_minimum(self, now: float, guard: Guard) -> None:
-        store = self.store
         self._advance_check(now)
+        try:
+            await self._ask_boiler(now, guard)
+        finally:
+            self._check_state(now)
+
+    async def _ask_boiler(self, now: float, guard: Guard) -> None:
+        store = self.store
         if "ebus_boiler" not in store.links or not self.hass.services.has_service("ebus_boiler", "request_heat"):
             self.request_at = None
             return

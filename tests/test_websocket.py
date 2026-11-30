@@ -1,8 +1,9 @@
 """What the page asks for over the websocket."""
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import timedelta
 
+import pytest
 from homeassistant.util import dt as dt_util
 
 from custom_components.underfloor_heating.const import DOMAIN
@@ -46,7 +47,8 @@ def day(d, loop1, kwh):
     return DayStats(d, {1: loop1}, 60.0, kwh)
 
 
-async def test_history_range_and_compare(hass, ufh, hass_ws_client):
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")  # a fixed day, far from midnight
+async def test_history_range_and_compare(hass, ufh, hass_ws_client, freezer):
     runtime = rt(hass, ufh)
     today = dt_util.now().date()  # Home Assistant's day, not the test machine's
     for i in range(0, 14):
@@ -64,7 +66,8 @@ async def test_history_range_and_compare(hass, ufh, hass_ws_client):
     await fails(client, 3, "history", start="28 Nov", end=e)
 
 
-async def test_history_timeline_from_the_log(hass, ufh, hass_ws_client):
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")  # a fixed day, far from midnight
+async def test_history_timeline_from_the_log(hass, ufh, hass_ws_client, freezer):
     from homeassistant.util import dt as dt_util
 
     runtime = rt(hass, ufh)
@@ -72,15 +75,16 @@ async def test_history_timeline_from_the_log(hass, ufh, hass_ws_client):
     runtime.store.log = [Entry(midnight + 3600, "Loop 1 closed", "", "Underfloor", 1, False),
                          Entry(midnight + 7200, "Loop 1 opened", "", "Underfloor", 1, True)]
     client = await hass_ws_client(hass)
-    today = date.today().isoformat()
+    today = dt_util.now().date().isoformat()  # Home Assistant's day, not the test machine's
     r = await ask(client, 1, "history", start=today, end=today)
     spans = r["timeline"]["1"]
     assert spans[0] == [midnight, midnight + 3600]
     assert spans[1][0] == midnight + 7200
 
 
-async def test_chart_step(hass, ufh, hass_ws_client):
-    today = date.today()
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")  # a fixed day, far from midnight
+async def test_chart_step(hass, ufh, hass_ws_client, freezer):
+    today = dt_util.now().date()
     client = await hass_ws_client(hass)
     r = await ask(client, 1, "chart", start=(today - timedelta(days=29)).isoformat(), end=today.isoformat())
     assert r["step"] == 15 and r["points"] == []
@@ -179,7 +183,7 @@ async def test_link_calls_other_module(hass, ufh, hass_ws_client):
     hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
     client = await hass_ws_client(hass)
     await ask(client, 1, "link", domain="ebus_boiler")
-    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.4.2"}]
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.4.3"}]
     assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
 
 
