@@ -43,6 +43,16 @@ manifold now, its history and its settings.
 - **Problems.** Each problem is also a `binary_sensor` with device class
   `problem` and a `severity` attribute (`critical`, `warning`, `info`).
 
+## Loops heat Home Assistant areas
+
+Each loop lists the Home Assistant areas it heats (Settings → Loops → Edit →
+Heats). An area that belongs to a Room Thermostat room with floor heating is
+decided by that room. Any other area is decided by its own rule: its own
+temperature sensor and a target, following another area, or kept warm all
+heating season. Upgrading changes nothing until you confirm the suggested areas
+and save; a loop without areas keeps working on its old rooms. Needs Room
+Thermostat 0.24 or newer.
+
 ## Install
 
 In Home Assistant's Marketplace (HACS), add this repository as a custom
