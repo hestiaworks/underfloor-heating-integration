@@ -10,11 +10,12 @@ from custom_components.underfloor_heating.areas import (
     build,
     check,
     decider,
+    lost_floor_sensors,
     settle,
     suggest,
 )
 from custom_components.underfloor_heating.decide import Demand
-from custom_components.underfloor_heating.model import Config, Room, area_mode, default_config
+from custom_components.underfloor_heating.model import AreaFloor, Config, Room, area_mode, default_config
 from custom_components.underfloor_heating.rooms import room_wants
 
 T = 1_000_000.0
@@ -56,9 +57,9 @@ def test_follow_takes_the_followed_areas_decider():
     rules = {"utility_room": {"mode": "follow", "follow_area": "toilet"},
              "toilet": {"mode": "sensor", "sensor": "sensor.toilet_temp"}}
     d = decider("utility_room", rules, [], NAMES)
-    assert (d.kind, d.id, d.follow_area, d.base) == ("follow", "area:toilet", "toilet", "sensor")
+    assert (d.kind, d.id, d.follow_area, d.base, d.source) == ("follow", "area:utility_room", "toilet", "sensor", "area:toilet")
     d = decider("utility_room", {"utility_room": {"mode": "follow", "follow_area": "kitchen"}}, [LIVING], NAMES)
-    assert (d.kind, d.id, d.room_id, d.base) == ("follow", "rt_living", "rt_living", "rt")
+    assert (d.kind, d.id, d.room_id, d.base, d.source) == ("follow", "area:utility_room", "rt_living", "rt", "rt_living")
 
 
 def test_follow_of_an_undecided_area_or_a_circle_decides_nothing():
@@ -96,7 +97,8 @@ def test_build_from_areas():
     eff = built.config
     assert eff.loops[1].rooms == ["area:bathroom"]
     assert eff.loops[2].rooms == ["rt_living"] and eff.loops[3].rooms == ["rt_living"]
-    assert eff.loops[4].rooms == ["area:toilet"]  # utility follows toilet; entryway has no decider
+    assert eff.loops[4].rooms == ["area:utility_room", "area:toilet"]  # utility mirrors toilet; entryway: nobody
+    assert built.follows == {"area:utility_room": "area:toilet"}
     assert eff.loops[5].rooms == [] and eff.loops[6].rooms == []
     living = eff.rooms["rt_living"]
     assert (living.source, living.name, living.order) == ("rt", "Living room / kitchen", [2, 3])
@@ -109,9 +111,29 @@ def test_build_from_areas():
 
 def test_a_room_with_several_loops_keeps_its_stored_order_and_most_open():
     c = with_areas({2: ["living_room"], 3: ["kitchen"], 5: ["living_room"]})
-    c = replace(c, area_rooms={"rt_living": Room("rt_living", "x", "rt", floor_sensor="sensor.floor", order=[5, 2], most_open=2)})
-    room = build(c, [LIVING], NAMES).config.rooms["rt_living"]
-    assert room.order == [5, 2, 3] and room.most_open == 2 and room.floor_sensor == "sensor.floor"
+    c = replace(c, area_settings={"living_room": AreaFloor("sensor.floor", 27, None, [5, 2], 2)})
+    built = build(c, [LIVING], NAMES)
+    room = built.config.rooms["rt_living"]
+    assert room.order == [5, 2, 3] and room.most_open == 2
+    assert built.floors["living_room"].floor_sensor == "sensor.floor"
+
+
+def test_floor_settings_stay_with_the_area_when_its_decider_changes():
+    c = with_areas({2: ["kitchen"]}, {"kitchen": {"mode": "keep_warm"}})
+    c = replace(c, area_settings={"kitchen": AreaFloor("sensor.kitchen_floor", 28, "binary_sensor.kw")})
+    for rooms in ([LIVING], [], [RtRoom("rt_other", "Other", ("kitchen",))]):
+        f = build(c, rooms, NAMES).floors["kitchen"]
+        assert (f.floor_sensor, f.surface_max, f.window_sensor) == ("sensor.kitchen_floor", 28, "binary_sensor.kw")
+
+
+def test_floor_settings_fall_back_to_the_old_room_and_a_lost_one_is_named():
+    c = default_config()
+    c = replace(c, rooms={"rt_living": Room("rt_living", "Living", "rt", floor_sensor="sensor.lf", surface_max=26, order=[2]),
+                          "den": Room("den", "Den", "local", floor_sensor="sensor.den_floor", order=[6])})
+    c = with_areas({2: ["living_room"]}, base=c)
+    built = build(c, [LIVING], NAMES)
+    assert (built.floors["living_room"].floor_sensor, built.floors["living_room"].surface_max) == ("sensor.lf", 26)
+    assert lost_floor_sensors(c, built) == ["sensor.den_floor"]
 
 
 def test_room_logic_on_deciders_rt_room():
@@ -146,6 +168,52 @@ def test_own_sensor_without_a_reading_does_not_move_the_loop():
     c = with_areas({4: ["toilet"]}, {"toilet": {"mode": "sensor", "sensor": "sensor.toilet_temp"}})
     w, _, _ = room_wants(build(c, [], NAMES).config, {}, {}, T, "2026-11-30")
     assert w[4] is False  # no demand; the loop is not controllable either (decide: manual)
+
+
+def test_follow_opens_all_its_loops_with_the_followed_demand():
+    rules = {"utility_room": {"mode": "follow", "follow_area": "kitchen"}}
+    c = with_areas({2: ["kitchen"], 4: ["utility_room"], 5: ["utility_room"]}, rules)
+    built = build(c, [LIVING], NAMES)
+    room = built.config.rooms["area:utility_room"]
+    assert room.order == [4, 5] and room.most_open == 2
+    d = demand("rt_living", 20, 21.5)
+    mirrored = {"rt_living": d, "area:utility_room": replace(d, room="area:utility_room")}
+    w, _, _ = room_wants(built.config, mirrored, {}, T, "2026-11-30")
+    assert w[2] is True and w[4] is True and w[5] is True
+
+
+def test_keep_warm_keeps_a_shared_loop_open_until_a_room_is_over_its_margin():
+    c = with_areas({4: ["kitchen", "bathroom"]}, {"bathroom": {"mode": "keep_warm"}})
+    built = build(c, [LIVING], NAMES)
+    kept = {"area:bathroom": Demand("area:bathroom", True, None, None, False, False, T)}
+    at_target = {**kept, "rt_living": demand("rt_living", 21.6, 21.5, on=False)}
+    w, _, why = room_wants(built.config, at_target, {}, T, "2026-11-30", built.keep_warm)
+    assert w[4] is True and "kept warm" in why[4]
+    over = {**kept, "rt_living": demand("rt_living", 23.5, 21.5, on=False)}
+    w, _, why = room_wants(built.config, over, {}, T, "2026-11-30", built.keep_warm)
+    assert w[4] is False and "margin" in why[4]
+
+
+def test_two_kept_warm_areas_on_one_loop_open_it():
+    c = with_areas({4: ["bathroom", "toilet"]}, {"bathroom": {"mode": "keep_warm"}, "toilet": {"mode": "keep_warm"}})
+    built = build(c, [], NAMES)
+    kept = {rid: Demand(rid, True, None, None, False, False, T) for rid in built.keep_warm}
+    w, _, _ = room_wants(built.config, kept, {}, T, "2026-11-30", built.keep_warm)
+    assert w[4] is True
+
+
+def test_a_room_thermostat_room_without_floor_heating_leaves_the_area_to_its_rule():
+    radiators = RtRoom("rt_living", "Living", ("kitchen",), floor=False)
+    d = decider("kitchen", {"kitchen": {"mode": "keep_warm"}}, [radiators], NAMES)
+    assert d.kind == "keep_warm"
+
+
+def test_a_fallback_rule_under_a_room_decides_once_the_room_does_not():
+    rules = {"kitchen": {"mode": "sensor", "sensor": "sensor.k", "target": 20.0}}
+    c = check(with_areas({2: ["kitchen"]}, rules), NAMES, [LIVING])
+    assert c.area_rules["kitchen"]["sensor"] == "sensor.k"  # kept although the room decides today
+    assert build(c, [LIVING], NAMES).config.loops[2].rooms == ["rt_living"]
+    assert build(c, [], NAMES).config.loops[2].rooms == ["area:kitchen"]
 
 
 def test_unlinked_room_thermostat_areas_fall_back_to_rules():
@@ -188,17 +256,18 @@ def test_check_refuses_follow_circles():
     assert err.value.path[:2] == ["area_rules", "toilet"] and "circle" in err.value.message
 
 
-def test_check_keeps_only_rules_that_matter_and_ignores_rules_under_a_room():
+def test_check_keeps_only_rules_that_matter():
     rules = {"toilet": {"mode": "follow", "follow_area": "entryway", "junk": 1},
              "entryway": {"mode": "keep_warm"},
              "bedroom": {"mode": "sensor"},  # broken, but no loop heats it
-             "kitchen": {"mode": "sensor"}}  # broken, but Room Thermostat decides it
+             "kitchen": {"mode": "keep_warm"}}  # Room Thermostat decides it: kept as its fallback
     c = check(with_areas({4: ["toilet", "toilet"], 2: ["kitchen"]}, rules), NAMES, [LIVING])
-    assert c.area_rules == {"toilet": {"mode": "follow", "follow_area": "entryway"}, "entryway": {"mode": "keep_warm"}}
+    assert c.area_rules == {"toilet": {"mode": "follow", "follow_area": "entryway"}, "entryway": {"mode": "keep_warm"},
+                            "kitchen": {"mode": "keep_warm"}}
     assert c.loops[4].areas == ["toilet"]
 
 
-def test_settle_carries_the_old_rooms_floor_settings_over():
+def test_settle_carries_the_old_rooms_floor_settings_over_by_area():
     c = default_config()
     loops = {**c.loops, 2: replace(c.loops[2], rooms=["rt_living"]), 3: replace(c.loops[3], rooms=["rt_living"]),
              4: replace(c.loops[4], rooms=["toilet"])}
@@ -207,19 +276,19 @@ def test_settle_carries_the_old_rooms_floor_settings_over():
         "toilet": Room("toilet", "Toilet", "local", sensor="sensor.toilet_temp", window_sensor="binary_sensor.tw", order=[4])})
     new = with_areas({2: ["living_room"], 3: ["kitchen"], 4: ["toilet"]},
                      {"toilet": {"mode": "sensor", "sensor": "sensor.toilet_temp"}}, base=legacy)
-    out = settle(new, legacy, [LIVING], NAMES, {})
-    assert out.area_rooms["rt_living"].order == [3, 2] and out.area_rooms["rt_living"].most_open == 2
-    assert out.area_rooms["rt_living"].floor_sensor == "sensor.lf"
-    assert out.area_rooms["area:toilet"].window_sensor == "binary_sensor.tw"
+    out = settle(new, [LIVING], NAMES)
+    assert out.area_settings["living_room"].order == [3, 2] and out.area_settings["kitchen"].most_open == 2
+    assert out.area_settings["living_room"].floor_sensor == "sensor.lf"
+    assert out.area_settings["toilet"].window_sensor == "binary_sensor.tw"
     assert out.rooms == legacy.rooms and out.loops[2].rooms == ["rt_living"]  # the old list stays, for a rollback
 
 
 def test_saved_config_round_trips():
     c = with_areas({4: ["toilet"]}, {"toilet": {"mode": "keep_warm"}})
-    c = replace(c, area_rooms={"area:toilet": Room("area:toilet", "Toilet", "local", order=[4])})
+    c = replace(c, area_settings={"toilet": AreaFloor("sensor.f", 28, None, [4], 1)})
     back = Config.from_dict(c.to_dict())
     assert back.loops[4].areas == ["toilet"] and back.area_rules == c.area_rules
-    assert back.area_rooms["area:toilet"].order == [4]
+    assert back.area_settings["toilet"] == AreaFloor("sensor.f", 28, None, [4], 1)
     old = Config.from_dict({"loops": {"1": {"rooms": ["x"]}}})  # an older store
     assert old.loops[1].areas == [] and old.area_rules == {} and not area_mode(old)
 
@@ -248,7 +317,8 @@ def test_suggestions_from_old_rooms():
     assert s["loops"]["6"] == ["kitchen"]  # the room's sensor is in Kitchen
     assert s["loops"]["3"] == []
     assert s["rules"]["bathroom"] == {"mode": "sensor", "sensor": "sensor.bath", "target": 21.0}
-    assert "kitchen" not in s["rules"]  # decided by Living room / kitchen
+    assert s["rules"]["kitchen"] == {"mode": "sensor", "sensor": "sensor.den_temp", "target": 21.0}  # fallback under the room
+    assert s["rules"]["living_room"] == {"mode": "keep_warm"}  # under the room, no sensor there: kept warm if the room stops
     assert s["unmatched"] == [{"id": "super", "name": "super room", "loops": []}]
     assert s["was"]["2"] == ["Living room / kitchen"]
 

@@ -55,6 +55,8 @@ class Inputs:
     room_wants: dict[int, bool | None]
     room_reasons: dict[int, str] = field(default_factory=dict)
     windows: dict[str, float] = field(default_factory=dict)  # room → open since, from its window sensor
+    # With areas: each loop's floor surfaces, (area name, reading, limit), in place of its rooms' floor sensors.
+    loop_surface: dict[int, list[tuple[str, float | None, float]]] | None = None
 
 
 @dataclass(frozen=True)
@@ -85,19 +87,26 @@ def controllable(n: int, cfg: Config, inputs: Inputs, heard: set[str]) -> bool:
     return inputs.rt_linked and bool(rooms) and any(r in heard for r in rooms)
 
 
-def _surface(cfg: Config, n: int, prev: bool, surface: dict[str, float | None]) -> tuple[bool, str]:
+def _surface(cfg: Config, n: int, prev: bool, surface: dict[str, float | None],
+             per_loop: dict[int, list[tuple[str, float | None, float]]] | None = None) -> tuple[bool, str]:
+    if per_loop is not None:
+        floors = per_loop.get(n, [])
+    else:
+        floors = []
+        for room_id in cfg.loops[n].rooms:
+            room = cfg.rooms.get(room_id)
+            if room is not None and room.floor_sensor:
+                floors.append((room.name, surface.get(room_id), room.surface_max))
     closed, why = prev, ""
-    for room_id in cfg.loops[n].rooms:
-        room = cfg.rooms.get(room_id)
-        reading = surface.get(room_id)
-        if room is None or not room.floor_sensor or reading is None:
+    for name, reading, limit in floors:
+        if reading is None:
             continue
-        if reading >= room.surface_max:
-            return True, f"{room.name} floor {reading:.1f} °C, at its {room.surface_max:g} °C limit"
-        if reading <= room.surface_max - SURFACE_HYST:
+        if reading >= limit:
+            return True, f"{name} floor {reading:.1f} °C, at its {limit:g} °C limit"
+        if reading <= limit - SURFACE_HYST:
             closed = False
         elif prev:
-            why = f"{room.name} floor {reading:.1f} °C, reopens at {room.surface_max - SURFACE_HYST:g} °C"
+            why = f"{name} floor {reading:.1f} °C, reopens at {limit - SURFACE_HYST:g} °C"
     return closed, why
 
 
@@ -110,7 +119,7 @@ def decide(cfg: Config, states: dict[int, LoopState], guard: Guard, inputs: Inpu
         st = states[n]
         demands = [inputs.demands[r] for r in loop.rooms if r in inputs.demands]
         if s.surface_limit:
-            surface_closed, surface_why = _surface(cfg, n, st.surface_closed, inputs.surface)
+            surface_closed, surface_why = _surface(cfg, n, st.surface_closed, inputs.surface, inputs.loop_surface)
         else:
             surface_closed, surface_why = False, ""
 

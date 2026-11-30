@@ -3,7 +3,8 @@
   "name": "Underfloor heating",
   "after_dependencies": [
     "recorder",
-    "logbook"
+    "logbook",
+    "room_thermostat"
   ],
   "codeowners": [
     "@theseus-elysium"

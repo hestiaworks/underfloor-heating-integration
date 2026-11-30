@@ -87,9 +87,10 @@ async def test_saving_areas_switches_to_deciders_keeps_old_rooms_and_floor_setti
                          ids["Toilet"]: {"mode": "sensor", "sensor": "sensor.toilet_temp"}}
     saved = await ask(client, 2, "settings/save", config=cfg)
     assert saved["loops"]["2"]["rooms"] == ["rt_living"] and "super" in saved["rooms"]  # the old list, kept
-    assert saved["area_rooms"]["rt_living"]["order"] == [3, 2]
-    assert saved["area_rooms"]["rt_living"]["floor_sensor"] == "sensor.living_floor"
-    assert set(saved["area_rooms"]) == {"rt_living", f"area:{ids['Bathroom']}", f"area:{ids['Toilet']}"}
+    st = saved["area_settings"]
+    assert st[ids["Living Room"]]["order"] == [3, 2] and st[ids["Kitchen"]]["order"] == [3, 2]
+    assert st[ids["Living Room"]]["floor_sensor"] == "sensor.living_floor"  # from the old room, kept by area
+    assert set(st) == {ids["Bathroom"], ids["Living Room"], ids["Kitchen"], ids["Utility Room"], ids["Toilet"]}
 
     await client.send_json({"id": 3, "type": "underfloor_heating/subscribe"})
     assert (await client.receive_json())["success"]
@@ -101,7 +102,7 @@ async def test_saving_areas_switches_to_deciders_keeps_old_rooms_and_floor_setti
     assert l1["areas"][0]["decided_by"] == {"kind": "keep_warm", "name": "Bathroom"}
     assert l4["areas"][0]["decided_by"] == {"kind": "follow", "name": "Toilet", "follow_area": ids["Toilet"],
                                             "sensor": "sensor.toilet_temp", "follows": "sensor"}
-    assert [r["id"] for r in l4["rooms"]] == [f"area:{ids['Toilet']}"]
+    assert [r["id"] for r in l4["rooms"]] == [f"area:{ids['Utility Room']}", f"area:{ids['Toilet']}"]  # the follower mirrors Toilet
     assert "super" not in {r["id"] for r in p["rooms"]}  # old local rooms are gone from the page
     assert p["loops"][4]["areas"] == []
     assert (await ask(client, 4, "areas"))["suggested"] is None
@@ -196,3 +197,141 @@ async def test_an_area_on_its_own_sensor_opens_its_loop_below_target(hass, house
     hass.states.async_set("sensor.toilet_temp", "21.3", {"device_class": "temperature"})
     await hass.async_block_till_done()
     assert c.demands[rid].demand is False and c.verdicts[4].rule == "room"
+
+
+# ---- review fixes: nothing changes because a decider is briefly unknown -----------------------------
+
+from datetime import timedelta  # noqa: E402
+
+from pytest_homeassistant_custom_component.common import async_fire_time_changed  # noqa: E402
+
+from custom_components.underfloor_heating.const import MIN_VERSIONS  # noqa: E402
+
+
+async def advance(hass, freezer, minutes):
+    for _ in range(int(minutes)):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+
+
+def rt_room_floor(hass, runtime, room_id, name, area_ids):
+    rt_room(hass, runtime, room_id, name, area_ids)
+    entity_id = er.async_get(hass).async_get_entity_id("climate", "room_thermostat", room_id)
+    state = hass.states.get(entity_id)
+    hass.states.async_set(entity_id, state.state, {**state.attributes, "floor": True})
+    return entity_id
+
+
+async def test_room_thermostat_missing_at_restart_leaves_auto_loops_alone(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Kitchen")
+    entity_id = rt_room_floor(hass, runtime, "rt_living", "Living room / kitchen", [ids["Kitchen"]])
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 2: replace(cfg.loops[2], areas=[ids["Kitchen"]])})
+    c.config_changed()
+    await hass.async_block_till_done()
+    await c.set_demand(Demand("rt_living", True, 20.0, 21.5, False, False, dt_util.utcnow().timestamp()))
+    await c.set_loop(2, "auto")
+    assert runtime.store.loops[2].mode == "auto" and runtime.store.loops[2].hold is None
+    # Room Thermostat reloads: its entity is unavailable for a while.
+    hass.states.async_set(entity_id, "unavailable", {"friendly_name": "Living room / kitchen"})
+    await c.evaluate("test")
+    assert runtime.store.loops[2].mode == "auto" and runtime.store.loops[2].hold is None
+    # Home Assistant restarts and Underfloor heating starts before Room Thermostat.
+    hass.states.async_remove(entity_id)
+    await hass.config_entries.async_reload(ufh.entry_id)
+    await hass.async_block_till_done()
+    runtime = rt(hass, ufh)
+    st = runtime.store.loops[2]
+    assert st.mode == "auto" and st.hold is None and runtime.coordinator.controllable[2]
+    rt_room_floor(hass, runtime, "rt_living", "Living room / kitchen", [ids["Kitchen"]])
+    await runtime.coordinator.evaluate("test")
+    assert runtime.store.loops[2].mode == "auto" and runtime.store.loops[2].hold is None
+
+
+async def test_a_sensor_blip_never_makes_a_loop_manual(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Toilet")
+    hass.states.async_set("sensor.toilet_temp", "20.0", {"device_class": "temperature"})
+    cfg = runtime.store.config
+    rules = {ids["Toilet"]: {"mode": "sensor", "sensor": "sensor.toilet_temp", "target": 21.0}}
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 4: replace(cfg.loops[4], areas=[ids["Toilet"]])}, area_rules=rules)
+    c.config_changed()
+    await hass.async_block_till_done()
+    runtime.store.loops[4] = replace(runtime.store.loops[4], changed_at=0)
+    await c.set_loop(4, "auto")
+    assert runtime.store.loops[4].open is True
+    hass.states.async_set("sensor.toilet_temp", "unavailable", {"device_class": "temperature"})
+    await hass.async_block_till_done()
+    st = runtime.store.loops[4]
+    assert (st.mode, st.hold, st.open) == ("auto", None, True)
+    assert c.demands[f"area:{ids['Toilet']}"].demand is True  # the last demand, for up to 90 min
+    await advance(hass, freezer, 91)
+    st = runtime.store.loops[4]
+    assert (st.mode, st.hold, st.open) == ("auto", None, True) and runtime.coordinator.controllable[4]
+    assert f"area:{ids['Toilet']}" not in c.demands and c.verdicts[4].rule == "keep"
+
+
+async def test_a_reading_not_reported_for_90_min_counts_as_none(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Toilet")
+    hass.states.async_set("sensor.toilet_temp", "20.0", {"device_class": "temperature"})
+    cfg = runtime.store.config
+    rules = {ids["Toilet"]: {"mode": "sensor", "sensor": "sensor.toilet_temp", "target": 21.0}}
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 4: replace(cfg.loops[4], areas=[ids["Toilet"]])}, area_rules=rules)
+    c.config_changed()
+    await hass.async_block_till_done()
+    await c.set_loop(4, "auto")
+    await advance(hass, freezer, 89)
+    assert f"area:{ids['Toilet']}" in c.demands
+    await advance(hass, freezer, 2)
+    assert f"area:{ids['Toilet']}" not in c.demands and runtime.store.loops[4].mode == "auto"
+
+
+async def test_demands_of_areas_no_longer_heated_are_dropped(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Toilet")
+    hass.states.async_set("sensor.toilet_temp", "20.0", {"device_class": "temperature"})
+    cfg = runtime.store.config
+    rules = {ids["Toilet"]: {"mode": "sensor", "sensor": "sensor.toilet_temp", "target": 21.0}}
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 4: replace(cfg.loops[4], areas=[ids["Toilet"]])}, area_rules=rules)
+    await c.evaluate("test")
+    assert f"area:{ids['Toilet']}" in c.demands
+    runtime.store.config = replace(runtime.store.config, loops={**cfg.loops, 4: replace(cfg.loops[4], areas=[]),
+                                                                5: replace(cfg.loops[5], areas=["x"])})
+    await c.evaluate("test")
+    assert not any(k.startswith("area:") for k in c.demands)
+
+
+async def test_an_area_in_a_room_without_floor_heating_uses_its_rule(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Kitchen")
+    entity_id = rt_room_floor(hass, runtime, "rt_living", "Living", [ids["Kitchen"]])
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 2: replace(cfg.loops[2], areas=[ids["Kitchen"]])},
+                                   area_rules={ids["Kitchen"]: {"mode": "keep_warm"}})
+    assert c.built().config.loops[2].rooms == ["rt_living"]
+    state = hass.states.get(entity_id)
+    hass.states.async_set(entity_id, state.state, {**state.attributes, "floor": False})
+    assert c.built().config.loops[2].rooms == [f"area:{ids['Kitchen']}"]
+    attrs = {k: v for k, v in state.attributes.items() if k != "floor"}
+    hass.states.async_set(entity_id, state.state, attrs)  # an older Room Thermostat: no floor attribute
+    assert c.built().config.loops[2].rooms == ["rt_living"]
+
+
+async def test_room_thermostat_before_024_is_named_on_the_page(hass, ufh, hass_ws_client):
+    assert MIN_VERSIONS["room_thermostat"] == "0.24.0"
+    runtime = rt(hass, ufh)
+    areas(hass, "Kitchen")
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.23.0")
+    client = await hass_ws_client(hass)
+    r = await ask(client, 1, "areas")
+    assert r["rt_update"] is True
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.24.0")
+    assert (await ask(client, 2, "areas"))["rt_update"] is False

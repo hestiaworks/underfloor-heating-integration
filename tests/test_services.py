@@ -24,8 +24,8 @@ async def test_link_answers_with_own_entry(hass, ufh):
 
 
 async def test_link_refuses_old_room_thermostat(hass, ufh):
-    with pytest.raises(ServiceValidationError, match="0.18.0"):
-        await link(hass, "room_thermostat", "0.17.0")
+    with pytest.raises(ServiceValidationError, match="0.24.0"):
+        await link(hass, "room_thermostat", "0.23.0")
 
 
 async def test_link_refused_while_relay_is_a_heater(hass, ufh):
@@ -34,7 +34,7 @@ async def test_link_refused_while_relay_is_a_heater(hass, ufh):
     hass.states.async_set(e.entity_id, "heat", {"friendly_name": "Living room",
                                                 "heaters": ["switch.under_floor_heating_relay_2"]})
     with pytest.raises(ServiceValidationError, match="Living room"):
-        await link(hass, "room_thermostat", "0.18.0")
+        await link(hass, "room_thermostat", "0.24.0")
 
 
 async def test_unlink(hass, ufh):
@@ -47,7 +47,7 @@ async def test_set_room_demand_needs_link(hass, ufh):
     data = {"room": "living_room", "demand": True, "temperature": 20.9, "target": 21.5}
     with pytest.raises(ServiceValidationError, match="not linked"):
         await hass.services.async_call(DOMAIN, "set_room_demand", data, blocking=True)
-    await link(hass, "room_thermostat", "0.18.0")
+    await link(hass, "room_thermostat", "0.24.0")
     await hass.services.async_call(DOMAIN, "set_room_demand", {**data, "frost": False}, blocking=True)
     d = runtime(hass, ufh).coordinator.demands["living_room"]
     assert d.demand is True and d.target == 21.5 and abs(d.at - dt_util.utcnow().timestamp()) < 5

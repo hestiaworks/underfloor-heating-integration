@@ -59,6 +59,9 @@ class UfhStore:
         self.last_opened: dict[int, float] = {}
         self.exercise_last: float | None = None
         self.ask: dict[str, Any] = {}  # since, levels, decision, computed_at: how warm the floor asks
+        # Room Thermostat's rooms as last seen ({id: {name, areas, floor}}), for while its entities are missing
+        self.rt_areas: dict[str, dict[str, Any]] = {}
+        self.sensor_seen: dict[str, float] = {}  # area decider → when its own sensor last gave a reading
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -80,6 +83,8 @@ class UfhStore:
         self.last_opened = {int(k): v for k, v in (data.get("last_opened") or {}).items()}
         self.exercise_last = data.get("exercise_last")
         self.ask = dict(data.get("ask") or {})
+        self.rt_areas = {k: dict(v) for k, v in (data.get("rt_areas") or {}).items() if isinstance(v, dict)}
+        self.sensor_seen = {k: float(v) for k, v in (data.get("sensor_seen") or {}).items()}
 
     def _data(self) -> dict[str, Any]:
         return {
@@ -97,6 +102,8 @@ class UfhStore:
             "last_opened": {str(n): t for n, t in self.last_opened.items()},
             "exercise_last": self.exercise_last,
             "ask": self.ask,
+            "rt_areas": self.rt_areas,
+            "sensor_seen": self.sensor_seen,
         }
 
     async def async_save_now(self) -> None:

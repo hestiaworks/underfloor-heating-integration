@@ -15,8 +15,10 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MIN_VERSIONS, MODULE_NAMES, SIGNAL_UPDATE
-from .areas import AreaInvalid, check as check_areas, settle as settle_areas, suggest
+from awesomeversion import AwesomeVersion
+
+from .const import AREAS_FROM, DOMAIN, MIN_VERSIONS, MODULE_NAMES, SIGNAL_UPDATE
+from .areas import AreaInvalid, check as check_areas, rt_owner, settle as settle_areas, suggest
 from .history import chart_for_period, local_range
 from .model import (
     Config,
@@ -111,7 +113,7 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
     for n in shared_loops(cfg):
         members = [cfg.rooms[r] for r in cfg.loops[n].rooms if r in cfg.rooms]
         sh = cfg.shared.get(n) or Shared(n)
-        _want, why, opener, closer = shared_wants(sh, members, c.demands, now)
+        _want, why, opener, closer = shared_wants(sh, members, c.pass_demands or c.demands, now, built.keep_warm)
         shared[str(n)] = {"roles": sh.roles, "opener": opener, "closer": closer, "margin": sh.margin, "why": why,
                           "chosen_opener": sh.opener, "chosen_closer": sh.closer}
     loops = []
@@ -397,9 +399,13 @@ def _validate(raw: dict) -> Config:
         _entity(room.floor_sensor, f"{room.name}'s floor sensor", "rooms", rid, "floor_sensor", optional=True)
         _entity(room.sensor, f"{room.name}'s sensor", "rooms", rid, "sensor", optional=True)
         _entity(room.window_sensor, f"{room.name}'s window sensor", "rooms", rid, "window_sensor", optional=True)
-    for rid, room in cfg.area_rooms.items():
-        _entity(room.floor_sensor, f"{room.name}'s floor sensor", "area_rooms", rid, "floor_sensor", optional=True)
-        _entity(room.window_sensor, f"{room.name}'s window sensor", "area_rooms", rid, "window_sensor", optional=True)
+    for a, f in cfg.area_settings.items():
+        _entity(f.floor_sensor, "The floor sensor", "area_settings", a, "floor_sensor", optional=True)
+        _entity(f.window_sensor, "The window sensor", "area_settings", a, "window_sensor", optional=True)
+        if isinstance(f.surface_max, bool) or not isinstance(f.surface_max, (int, float)) or not 20 <= f.surface_max <= 35:
+            raise _bad("The surface limit must be 20–35 °C", "area_settings", a, "surface_max")
+        if f.order and not 1 <= f.most_open <= len(f.order):
+            raise _bad(f"Most loops open at once must be between 1 and {len(f.order)}", "area_settings", a, "most_open")
     for n, loop in cfg.loops.items():
         if not isinstance(loop.areas, list) or not all(isinstance(a, str) for a in loop.areas):
             raise _bad(f"{loop.name}: areas must be a list of area ids", "loops", n, "areas")
@@ -421,10 +427,9 @@ def _validate(raw: dict) -> Config:
     for field in ("min_open_s", "min_closed_s", "pump_start_s", "pump_stop_s"):
         if getattr(s, field) < 0:
             raise _bad("Times cannot be negative", "settings", field)
-    for key, table in (("rooms", cfg.rooms), ("area_rooms", cfg.area_rooms)):
-        for rid, room in table.items():
-            if room.order and not 1 <= room.most_open <= len(room.order):
-                raise _bad(f"{room.name}: most loops open at once must be between 1 and {len(room.order)}", key, rid, "most_open")
+    for rid, room in cfg.rooms.items():
+        if room.order and not 1 <= room.most_open <= len(room.order):
+            raise _bad(f"{room.name}: most loops open at once must be between 1 and {len(room.order)}", "rooms", rid, "most_open")
     for n, loop in cfg.loops.items():
         if loop.valve_type not in ("no", "nc"):
             raise _bad(f"{loop.name}: valve type must be normally open or normally closed", "loops", n, "valve_type")
@@ -469,7 +474,7 @@ def save_areas_or_rooms(hass: HomeAssistant, cfg: Config) -> Config:
         cfg = check_areas(cfg, names, rt_rooms)
     except AreaInvalid as err:
         raise _bad(err.message, *err.path) from err
-    return settle_areas(cfg, cfg, rt_rooms, names, sensor_areas(hass))
+    return settle_areas(cfg, rt_rooms, names)
 
 
 def sensor_areas(hass: HomeAssistant) -> dict[str, str]:
@@ -501,11 +506,14 @@ def ws_areas(hass, connection, msg) -> None:
     names, rt_rooms, where = c.area_names(), c.rt_rooms(), sensor_areas(hass)
     areas = []
     for a in sorted(ar.async_get(hass).async_list_areas(), key=lambda x: x.name.lower()):
-        room = next((r for r in rt_rooms if a.id in r.areas), None)
+        room = rt_owner(a.id, rt_rooms)
         areas.append({"id": a.id, "name": a.name, "room": {"id": room.id, "name": room.name} if room else None,
                       "sensors": sorted(e for e, area in where.items() if area == a.id)})
+    link = runtime.store.links.get("room_thermostat")
     connection.send_result(msg["id"], {
         "areas": areas,
+        # A linked Room Thermostat older than 0.24 does not say which areas its rooms have.
+        "rt_update": link is not None and AwesomeVersion(link.version) < AwesomeVersion(AREAS_FROM),
         "suggested": None if area_mode(cfg) else suggest(cfg, rt_rooms, names, where),
     })
 

@@ -31,7 +31,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from . import diagnostics, rooms as room_logic
-from .areas import Built, RtRoom, build, sensor_demand
+from .areas import PREFIX, Built, RtRoom, build, lost_floor_sensors, sensor_demand
 from .asking import CHECK_STEP_S, SETTLE_S, any_open, check_plan, decide as work_out, flags, levels_from, numbers
 from .const import (
     DOMAIN,
@@ -55,6 +55,7 @@ from .valves import ValveTrack, needs_resend, relay_means_open, relay_on, report
 
 _LOGGER = logging.getLogger(__name__)
 TICK = timedelta(seconds=60)
+SENSOR_STALE_S = 90 * 60  # an area's own sensor: a reading older than this is no reading
 OWN_REPORT_S = 15  # a relay report this soon after our own write of that state is ours
 OVERRIDE_S = 1800  # Setup gives the loops back 30 min after its last step
 UNAVAILABLE = ("unavailable", "unknown", "")
@@ -80,6 +81,7 @@ class UfhCoordinator:
         self.unknown_since: dict[int, float | None] = {}
         self.demands: dict[str, Demand] = store.demands  # kept across restarts
         self.verdicts: dict[int, Verdict] = {}
+        self.pass_demands: dict[str, Demand] = {}  # every decider's demand in the last pass (areas included)
         self.valves: dict[int, str] = {}
         self.controllable: dict[int, bool] = {}
         self.problems: list[diagnostics.Problem] = []
@@ -137,7 +139,7 @@ class UfhCoordinator:
         relays = [loop.relay for loop in cfg.loops.values()]
         self._watch = [async_track_state_change_event(self.hass, relays, self._relay_changed)]
         others = [cfg.supply, cfg.ret]
-        rooms = list(cfg.rooms.values()) + list(cfg.area_rooms.values())
+        rooms = list(cfg.rooms.values()) + list(cfg.area_settings.values())
         others += [r.floor_sensor for r in rooms if r.floor_sensor]
         others += [r.window_sensor for r in rooms if r.window_sensor]
         if cfg.settings.pump_plug:
@@ -171,16 +173,35 @@ class UfhCoordinator:
         return out
 
     def rt_rooms(self) -> list[RtRoom]:
-        """Room Thermostat's rooms and their areas, read from its climate entities while linked."""
+        """Room Thermostat's rooms and their areas, read from its climate entities while linked.
+
+        What was last read is remembered: while an entity is missing, unavailable or says nothing about
+        its areas (a restart, a reload), the room keeps the areas it had. A room whose entity is gone
+        from the registry was deleted and is forgotten."""
         if "room_thermostat" not in self.store.links:
             return []
-        out = []
-        for entry, state in self._rt_climates():
-            a = state.attributes
+        cache = self.store.rt_areas
+        out: dict[str, RtRoom] = {}
+        for entry in er.async_get(self.hass).entities.values():
+            if entry.platform != "room_thermostat" or entry.domain != "climate":
+                continue
+            state = self.hass.states.get(entry.entity_id)
+            a = state.attributes if state is not None else {}
             rid = a.get("room_id") or entry.unique_id
-            areas = a.get("areas") if isinstance(a.get("areas"), (list, tuple)) else []
-            out.append(RtRoom(rid, a.get("friendly_name") or rid, tuple(x for x in areas if isinstance(x, str))))
-        return out
+            if state is not None and state.state not in UNAVAILABLE and isinstance(a.get("areas"), (list, tuple)):
+                record = {"name": a.get("friendly_name") or rid, "areas": [x for x in a["areas"] if isinstance(x, str)],
+                          "floor": a.get("floor") is not False}  # older Room Thermostat: no attribute, floor as before
+                if cache.get(rid) != record:
+                    cache[rid] = record
+                    self.store.schedule_save()
+            elif rid in cache:
+                record = cache[rid]
+            else:
+                continue
+            out[rid] = RtRoom(rid, record["name"], tuple(record["areas"]), record.get("floor") is not False)
+        for rid in [r for r in cache if r not in out]:
+            del cache[rid]
+        return list(out.values())
 
     def area_names(self) -> dict[str, str]:
         return {a.id: a.name for a in ar.async_get(self.hass).async_list_areas()}
@@ -326,6 +347,52 @@ class UfhCoordinator:
             except Exception:  # never let one bad pass stop the manifold
                 _LOGGER.exception("Underfloor heating evaluation failed (%s)", reason)
 
+    def _area_demands(self, built: Built, now: float) -> tuple[dict[str, Demand], set[str], set[str]]:
+        """Every decider's demand for this pass, which of them this module decides itself (own), and
+        which are waiting for a reading (pending).
+
+        An area on its own sensor asks for heat below its target. A reading missing or not reported
+        for 90 min is no reading; until then the last demand holds. A kept-warm area always asks.
+        A following area mirrors the demand of the area it follows."""
+        store, cfg = self.store, built.config
+        own, pending = set(built.keep_warm), set()
+        for rid, target in built.targets.items():
+            state = self.hass.states.get(cfg.rooms[rid].sensor)
+            reading, reported = _float(state), None
+            if reading is not None:
+                reported = (getattr(state, "last_reported", None) or state.last_updated).timestamp()
+                if now - reported > SENSOR_STALE_S:
+                    reading = None
+            prev = self.demands.get(rid)
+            got = sensor_demand(bool(prev and prev.demand), bool(prev and prev.frost), reading, target)
+            if got is not None:
+                self.demands[rid] = Demand(rid, got[0], reading, target, False, got[1], now)
+                store.sensor_seen[rid] = reported
+                own.add(rid)
+            elif prev is not None and now - store.sensor_seen.get(rid, 0) <= SENSOR_STALE_S:
+                self.demands[rid] = replace(prev, at=now)  # a short gap: the last demand holds
+                own.add(rid)
+            else:
+                self.demands.pop(rid, None)
+                pending.add(rid)
+        # Areas no longer heated forget their demands.
+        for rid in [r for r in self.demands if r.startswith(PREFIX) and r not in built.targets]:
+            del self.demands[rid]
+        for rid in [r for r in store.sensor_seen if r not in built.targets]:
+            del store.sensor_seen[rid]
+        for rid in [r for r in store.rooms if r.startswith(PREFIX) and r not in cfg.rooms]:
+            del store.rooms[rid]
+        demands = {**self.demands, **{rid: Demand(rid, True, None, None, False, False, now) for rid in built.keep_warm}}
+        for rid, src in built.follows.items():
+            d = demands.get(src)
+            if d is not None:
+                demands[rid] = replace(d, room=rid, window_open=False, window_since=None)
+            if src in own:
+                own.add(rid)
+            if src in pending:
+                pending.add(rid)
+        return demands, own, pending
+
     async def _evaluate(self) -> None:
         hass, store = self.hass, self.store
         built = self.built()
@@ -346,47 +413,56 @@ class UfhCoordinator:
         self.heating_season = self._season()
         rt_linked = "room_thermostat" in store.links
         surface = {rid: _float(hass.states.get(r.floor_sensor)) for rid, r in cfg.rooms.items() if r.floor_sensor}
-        # An area on its own sensor decides like a room: below its target it asks for heat.
-        live_sensor = set()
-        for rid, target in built.targets.items():
-            reading = _float(hass.states.get(cfg.rooms[rid].sensor))
-            prev = self.demands.get(rid)
-            got = sensor_demand(bool(prev and prev.demand), bool(prev and prev.frost), reading, target)
-            if got is None:
-                self.demands.pop(rid, None)  # no reading: no demand, the loop stays as it is
-                continue
-            self.demands[rid] = Demand(rid, got[0], reading, target, False, got[1], now)
-            live_sensor.add(rid)
-        # A kept-warm area asks for heat all the time; the season, surface and safety rules still come first.
-        demands = {**self.demands, **{rid: Demand(rid, True, None, None, False, False, now) for rid in built.keep_warm}}
-        wants, store.rooms, room_reasons = room_logic.room_wants(cfg, demands, store.rooms, now, today)
+        demands, own, pending = self._area_demands(built, now)
+        self.pass_demands = demands
+        wants, store.rooms, room_reasons = room_logic.room_wants(cfg, demands, store.rooms, now, today, built.keep_warm)
         for n, loop in cfg.loops.items():
             if loop.rooms and set(loop.rooms) <= built.keep_warm and n in room_reasons:
                 room_reasons[n] = f"{cfg.rooms[loop.rooms[0]].name} kept warm all season"
-        windows = {}
-        for rid, room in cfg.rooms.items():
-            st_w = hass.states.get(room.window_sensor) if room.window_sensor else None
-            if st_w is not None and st_w.state == "on":
-                windows[rid] = st_w.last_changed.timestamp()
+        windows: dict[str, float] = {}
+        loop_surface = None
+        if built.covers:  # with areas: floor and window sensors are the areas'
+            names = self.area_names()
+            for rid, covered in built.covers.items():
+                for a in covered:
+                    w = built.floors[a].window_sensor
+                    st_w = hass.states.get(w) if w else None
+                    if st_w is not None and st_w.state == "on":
+                        windows[rid] = min(windows.get(rid, math.inf), st_w.last_changed.timestamp())
+            loop_surface = {n: [(names.get(a, a), _float(hass.states.get(built.floors[a].floor_sensor)), built.floors[a].surface_max)
+                                for a, _d in built.areas.get(n, []) if built.floors[a].floor_sensor] for n in cfg.loops}
+        else:
+            for rid, room in cfg.rooms.items():
+                st_w = hass.states.get(room.window_sensor) if room.window_sensor else None
+                if st_w is not None and st_w.state == "on":
+                    windows[rid] = st_w.last_changed.timestamp()
         inputs = Inputs(now, self.supply, self.heating_season, rt_linked, demands, surface, wants, room_reasons,
-                        windows)
+                        windows, loop_surface)
 
         # Hand-over: a loop Room Thermostat can now control is held where it is until Auto.
-        own = built.keep_warm | live_sensor
-        ctl = {n: controllable(n, cfg, inputs, store.heard) or bool(set(cfg.loops[n].rooms) & own)
-               for n in cfg.loops}
+        heard = store.heard | {f for f, src in built.follows.items() if src in store.heard}
+        ctl = {n: controllable(n, cfg, inputs, heard) or bool(set(cfg.loops[n].rooms) & own) for n in cfg.loops}
+        # A loop whose only decider is waiting for a reading is left as it is: no mode change, no hold.
+        waiting = {n for n in cfg.loops if not ctl[n] and set(cfg.loops[n].rooms) & pending}
         for n, st in store.loops.items():
+            if n in waiting:
+                continue
             if ctl[n] and st.mode == "manual":
                 store.loops[n] = replace(st, mode="auto", hold=st.open)
                 kept = set(cfg.loops[n].rooms) <= built.keep_warm
-                by = "can be kept warm all season" if kept else "can follow its rooms" if set(cfg.loops[n].rooms) & live_sensor else "can follow Room Thermostat"
+                by = ("can be kept warm all season" if kept else "can follow its areas" if set(cfg.loops[n].rooms) & own
+                      else "can follow Room Thermostat")
                 log_decision(hass, store, f"{cfg.loops[n].name} {by}",
                              "Held where it is until you choose Auto")
             elif not ctl[n] and st.mode == "auto":
                 store.loops[n] = replace(st, mode="manual", hold=st.open if st.hold is None else st.hold)
-        self.controllable = ctl
+        self.controllable = {n: ctl[n] or (n in waiting and store.loops[n].mode == "auto") for n in cfg.loops}
 
         verdicts = decide(cfg, store.loops, guard, inputs, ctl)
+        for n in waiting:
+            v = verdicts[n]
+            if v.rule == "manual" and store.loops[n].mode == "auto":
+                verdicts[n] = Verdict(v.open, "No reading from its area's sensor · kept as it is", "keep", v.surface_closed)
         verdicts = self._apply_exercise(verdicts, now, guard)
         if self.override is not None and self.override_until is not None and now >= self.override_until:
             self.override = None
@@ -406,8 +482,13 @@ class UfhCoordinator:
         await self._floor_minimum(now, guard)
         self._accumulate(now, today)
         self.problems = diagnostics.evaluate(
-            now, cfg, self.supply, guard, self.valves, self.unknown_since, verdicts, store.loops, ctl, rt_linked,
+            now, cfg, self.supply, guard, self.valves, self.unknown_since, verdicts, store.loops, self.controllable, rt_linked,
             self._plug_power_on(), store.last_opened, self.override is not None)
+        lost = lost_floor_sensors(store.config, built)
+        if lost and s.surface_limit:
+            self.problems.append(diagnostics.Problem(
+                "floor_sensor_unused", "warning", "A floor sensor no longer limits any loop",
+                f"{', '.join(lost)} limited the floor surface of an old room. Give it to an area in Settings → Floor surface limit."))
         store.schedule_save()
         async_dispatcher_send(hass, SIGNAL_UPDATE)
 

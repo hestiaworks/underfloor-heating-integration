@@ -59,6 +59,16 @@ class Room:
 
 
 @dataclass(frozen=True)
+class AreaFloor:
+    """An area's floor settings, kept by area so they survive a change of who decides it."""
+    floor_sensor: str | None = None
+    surface_max: float = SURFACE_MAX
+    window_sensor: str | None = None
+    order: list[int] = field(default_factory=list)  # its decider's loops in opening order
+    most_open: int = 1
+
+
+@dataclass(frozen=True)
 class Shared:
     n: int
     roles: Literal["automatic", "chosen"] = "automatic"
@@ -109,8 +119,8 @@ class Config:
     ret: str = DEFAULT_RETURN
     # Per area without a Room Thermostat room: {"mode": "sensor"|"follow"|"keep_warm", "sensor"?, "follow_area"?}
     area_rules: dict[str, dict] = field(default_factory=dict)
-    # Once areas are saved: each decider's floor settings (order, most open, floor and window sensors), by decider id.
-    area_rooms: dict[str, Room] = field(default_factory=dict)
+    # Once areas are saved: each area's floor settings (floor and window sensors, limit, loop order).
+    area_settings: dict[str, AreaFloor] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -121,7 +131,7 @@ class Config:
             "supply": self.supply,
             "ret": self.ret,
             "area_rules": {a: dict(r) for a, r in self.area_rules.items()},
-            "area_rooms": {k: asdict(r) for k, r in self.area_rooms.items()},
+            "area_settings": {k: asdict(r) for k, r in self.area_settings.items()},
         }
 
     @classmethod
@@ -133,11 +143,11 @@ class Config:
             loops[n] = _build(Loop, {"n": n, "name": f"Loop {n}", "relay": DEFAULT_RELAYS.get(n, ""), **raw})
         rooms = {k: _build(Room, {"id": k, "name": k, "source": "local", **raw}) for k, raw in (d.get("rooms") or {}).items()}
         shared = {int(k): _build(Shared, {"n": int(k), **raw}) for k, raw in (d.get("shared") or {}).items()}
-        area_rooms = {k: _build(Room, {"id": k, "name": k, "source": "local", **raw})
-                      for k, raw in (d.get("area_rooms") or {}).items()}
+        area_settings = {str(k): _build(AreaFloor, raw) for k, raw in (d.get("area_settings") or {}).items()
+                         if isinstance(raw, dict)}
         rules = {str(a): dict(r) for a, r in (d.get("area_rules") or {}).items() if isinstance(r, dict)}
         return cls(
-            loops=loops, rooms=rooms, shared=shared, area_rules=rules, area_rooms=area_rooms,
+            loops=loops, rooms=rooms, shared=shared, area_rules=rules, area_settings=area_settings,
             settings=_build(Settings, d.get("settings") or {}),
             supply=d.get("supply", base.supply), ret=d.get("ret", base.ret),
         )

@@ -49,7 +49,8 @@ LOG_DAYS = 30
 DAYS_KEEP = 400
 KW_PER_LPM_K = 0.0697  # 4.186 kJ/(kg·K) ÷ 60 s, 1 l ≈ 1 kg
 
-MIN_VERSIONS = {"ebus_boiler": "0.1.0", "room_thermostat": "0.18.0"}
+MIN_VERSIONS = {"ebus_boiler": "0.1.0", "room_thermostat": "0.24.0"}
+AREAS_FROM = "0.24.0"  # Room Thermostat publishes its rooms' areas from this version
 MODULE_NAMES = {"ebus_boiler": "Boiler", "room_thermostat": "Room Thermostat"}
 
 SIGNAL_UPDATE = f"{DOMAIN}_update"

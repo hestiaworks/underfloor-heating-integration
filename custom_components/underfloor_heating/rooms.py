@@ -6,7 +6,7 @@
   close first, one at a time, once it is back within `add_below`.
 - A loop shared by several rooms: the opening room opens it while below target,
   the closing room closes it at target, any room over its target by the margin
-  closes it early.
+  closes it early. A kept-warm member keeps it open; only the margin closes it then.
 
 Pure. Demands older than STALE_DEMAND_S count as no demand.
 """
@@ -78,12 +78,19 @@ def _multi(cfg: Config, room: Room, d: Demand | None, st: RoomState, now: float,
     return {n: i < count for i, n in enumerate(order)}, st, why
 
 
-def shared_wants(sh: Shared, rooms: list[Room], demands: dict[str, Demand], now: float
-                 ) -> tuple[bool, str, str | None, str | None]:
+def shared_wants(sh: Shared, rooms: list[Room], demands: dict[str, Demand], now: float,
+                 keep: frozenset[str] | set[str] = frozenset()) -> tuple[bool, str, str | None, str | None]:
     live = {r.id: fresh(demands.get(r.id), now) for r in rooms}
     names = {r.id: r.name for r in rooms}
     with_t = {rid: d.temperature - d.target for rid, d in live.items()
               if d is not None and d.temperature is not None and d.target is not None}
+    kept = [r.id for r in rooms if r.id in keep and live[r.id] is not None and live[r.id].demand]
+    if kept:
+        over = next((rid for rid, delta in with_t.items() if delta > sh.margin), None)
+        if over is not None:
+            return False, (f"{names[over]} {with_t[over]:.1f} °C over target, more than the "
+                           f"{sh.margin:g} °C margin"), None, over
+        return True, f"{' and '.join(names[k] for k in kept)} kept warm all season", None, None
     if not with_t:
         return False, "No room on this loop reports a temperature", None, None
     auto_opener = min(with_t, key=with_t.get)
@@ -105,7 +112,8 @@ def shared_wants(sh: Shared, rooms: list[Room], demands: dict[str, Demand], now:
     return False, f"{names[opener]} at target", opener, closer
 
 
-def room_wants(cfg: Config, demands: dict[str, Demand], states: dict[str, RoomState], now: float, today: str
+def room_wants(cfg: Config, demands: dict[str, Demand], states: dict[str, RoomState], now: float, today: str,
+               keep: frozenset[str] | set[str] = frozenset()
                ) -> tuple[dict[int, bool | None], dict[str, RoomState], dict[int, str]]:
     wants: dict[int, bool | None] = {}
     reasons: dict[int, str] = {}
@@ -117,7 +125,7 @@ def room_wants(cfg: Config, demands: dict[str, Demand], states: dict[str, RoomSt
             wants[n] = None
             continue
         if len(rooms) >= 2:
-            want, why, _, _ = shared_wants(cfg.shared.get(n) or Shared(n), rooms, demands, now)
+            want, why, _, _ = shared_wants(cfg.shared.get(n) or Shared(n), rooms, demands, now, keep)
             wants[n], reasons[n] = want, why
             continue
         room = rooms[0]
