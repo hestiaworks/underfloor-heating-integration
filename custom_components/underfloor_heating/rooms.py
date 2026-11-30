@@ -138,6 +138,8 @@ def room_wants(cfg: Config, demands: dict[str, Demand], states: dict[str, RoomSt
             w, st, why = _multi(cfg, room, d, new_states.get(room.id, RoomState()), now, today, raw)
             new_states[room.id] = st
             for m, v in w.items():
+                if len(cfg.loops[m].rooms) >= 2:
+                    continue  # a shared loop is decided by its rooms together, never by one room's order
                 wants[m], reasons[m] = v, why
             continue
         if d is None:

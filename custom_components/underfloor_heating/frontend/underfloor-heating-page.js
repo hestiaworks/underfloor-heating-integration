@@ -2417,7 +2417,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       this._draft = JSON.parse(JSON.stringify(saved));
       this._sug = {}; this._sugRules = {}; this._unmatched = []; this._migrating = false;
       this._fieldErr = null;
-      this._loadAreas().then(() => this._render());
+      this._loadAreas().then(() => { if (this._draft) this._suggestFor(this._draft); this._render(); });
       this._savedAt = Date.now();
       setTimeout(() => this._render(), 3100);
       this._render();
@@ -2631,17 +2631,22 @@ class UnderfloorHeatingPage extends HTMLElement {
     d.area_rules ??= {};
     d.area_settings ??= {};
     for (const l of Object.values(d.loops)) l.areas ??= [];
+    this._suggestFor(d);
+    return d;
+  }
+
+  /** Suggestions sit beside the draft, never in it. */
+  _suggestFor(d) {
     this._sug = {};
     this._sugRules = {};
     this._unmatched = [];
     const sug = this._areaInfo?.suggested;
-    if (sug && !this._areaMode()) {
-      for (const [n, list] of Object.entries(sug.loops || {})) if (d.loops[n] && list.length) this._sug[n] = new Set(list);
+    if (sug) {  // with areas saved in part, the server suggests only for the loops still on their old rooms
+      for (const [n, list] of Object.entries(sug.loops || {})) if (d.loops[n] && list.length && !d.loops[n].areas.length) this._sug[n] = new Set(list);
       this._sugRules = JSON.parse(JSON.stringify(sug.rules || {}));
       this._unmatched = (sug.unmatched || []).map((u) => ({ ...u }));
     }
     this._migrating = !this._areaMode() && (Object.keys(this._sug).length > 0 || this._unmatched.length > 0);
-    return d;
   }
 
   /** A loop's suggested areas become real draft areas, with their suggested rules. */
@@ -2777,11 +2782,16 @@ class UnderfloorHeatingPage extends HTMLElement {
       groups.get(dec.label).names.push(this._areaName(a));
     }
     if (!groups.size) {
-      const old = !this._areaMode() && live?.rooms?.length ? `until areas are saved: ${live.rooms.map((r) => r.name).join(", ")}` : "nothing · set by hand";
+      const old = live?.rooms?.length ? `its old ${live.rooms.length === 1 ? "room" : "rooms"} until it gets areas: ${live.rooms.map((r) => r.name).join(", ")}` : "nothing · set by hand";
       return `<div class="dlist"><span>${esc(old)}</span></div>`;
     }
+    const fallbacks = (l.areas || []).filter((a) => this._areaById(a)?.room && d.area_rules?.[a]?.mode).map((a) => {
+      const r = d.area_rules[a];
+      const what = r.mode === "sensor" ? "own sensor" : r.mode === "keep_warm" ? "kept warm all season" : `follows ${this._areaName(r.follow_area)}`;
+      return `<div><span>if ${esc(this._areaName(a))} leaves Room Thermostat: ${esc(what)}</span></div>`;
+    }).join("");
     return `<div class="dlist">${[...groups.values()].map(({ dec, names }) =>
-      `<div><b>${esc(names.join(" + "))}</b> <span${dec.kind === "none" ? ' class="none"' : ""}>· ${esc(dec.label)}</span></div>`).join("")}</div>`;
+      `<div><b>${esc(names.join(" + "))}</b> <span${dec.kind === "none" ? ' class="none"' : ""}>· ${esc(dec.label)}</span></div>`).join("")}${fallbacks}</div>`;
   }
 
   _loopsSection(d, loops, liveLoops) {
@@ -2794,7 +2804,8 @@ class UnderfloorHeatingPage extends HTMLElement {
       const editing = this._s.editLoop === l.n;
       const shown = this._shownAreas(l);
       const sug = this._sug?.[String(l.n)];
-      const areasText = (l.areas || []).map((a) => this._areaName(a)).join(", ") || "No area yet";
+      const areasText = (l.areas || []).map((a) => this._areaName(a)).join(", ")
+        || (sug ? `No area yet · suggested: ${[...sug].map((a) => this._areaName(a)).join(", ")}` : "No area yet");
       if (migrating && !editing) {
         const before = was[String(l.n)] || [];
         return `<div class="exrow"><div class="lname"><div class="nm">${esc(fullName(l))}</div><div class="small">${before.length ? "was " + esc(before.map((n) => `“${n}”`).join(", ")) : "no room before"}</div></div>
@@ -2825,7 +2836,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const unmatched = migrating ? (this._unmatched || []).map((u) => `<div class="exrow warnrow"><div class="lname"><div class="nm">“${esc(u.name)}”</div><div class="small">old room · ${u.loops.length ? (u.loops.length === 1 ? "loop " : "loops ") + u.loops.join(", ") : "on no loop"}</div></div>
       ${this._ac(`um:${u.id}`, [], { ph: "no area · pick one or remove", aria: `Area for ${u.name}`, showWho: false })}
       <button class="btn sm dangerq" data-act="um-rm" data-v="${esc(u.id)}">Remove</button></div>`).join("") : "";
-    const use = migrating && pendingSug ? `<div class="row tall wrapsm sugbar"><div class="grow small">Suggested areas are dashed: nothing changes until you use them and press Save. Until then the loops run on the old rooms.</div><button class="btn sm" data-act="use-sug">Use suggested areas</button></div>` : "";
+    const use = pendingSug ? `<div class="row tall wrapsm sugbar"><div class="grow small">Suggested areas are dashed: nothing changes for a loop until you use them and press Save. Until then it runs on its old rooms.</div><button class="btn sm" data-act="use-sug">Use suggested areas</button></div>` : "";
     const head = migrating ? "" : `<div class="lshead ar"><span>#</span><span>Loop · areas</span><span>Decided by</span><span>Valve now</span><span></span></div>`;
     const est = migrating ? "— areas suggested from your old room names · check them and press Save" : "— tap Edit to change a loop's name, valve, areas and flow";
     return `<section><div class="sl">Loops <span class="est">${est}</span></div><div class="band">${use}${head}${rows}${unmatched}</div></section>`;
@@ -2851,9 +2862,10 @@ class UnderfloorHeatingPage extends HTMLElement {
       const opts = this._areaList().filter((x) => x.id !== a).map((x) => [x.id, x.name]);
       dd = this._dd(`rf:${a}`, opts, r.follow_area || null, { aria: "Area to follow", placeholder: "Choose an area", field });
     }
-    const note = !r.mode ? `<span class="small">${room ? "Nothing then: the loop stays as you set it." : "Not decided yet: the loop stays as you set it."}</span>`
-      : r.mode === "sensor" ? `<span class="small">The loop opens when this area is below its target.</span>` : "";
-    const label = room ? `If Room Thermostat stops deciding ${esc(name)}:` : `How is ${esc(name)} decided?`;
+    const note = (!r.mode ? `<span class="small">${room ? "Nothing then: the loop stays as you set it." : "Not decided yet: the loop stays as you set it."}</span>`
+      : r.mode === "sensor" ? `<span class="small">The loop opens when this area is below its target.</span>` : "")
+      + (room ? `<span class="small">Used once ${esc(name)} is no longer in a Room Thermostat room. If Room Thermostat itself stops, the loop behaves as today: with no news for 10 min it counts as no demand and closes.</span>` : "");
+    const label = room ? `If ${esc(name)} leaves Room Thermostat:` : `How is ${esc(name)} decided?`;
     return `<div class="dec${room ? " fallback" : ""}"><span class="dec-l">${label}</span>${seg}${dd}${note}${ferrHtml(this._fieldErrFor(field))}</div>`;
   }
 

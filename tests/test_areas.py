@@ -318,7 +318,7 @@ def test_suggestions_from_old_rooms():
     assert s["loops"]["3"] == []
     assert s["rules"]["bathroom"] == {"mode": "sensor", "sensor": "sensor.bath", "target": 21.0}
     assert s["rules"]["kitchen"] == {"mode": "sensor", "sensor": "sensor.den_temp", "target": 21.0}  # fallback under the room
-    assert s["rules"]["living_room"] == {"mode": "keep_warm"}  # under the room, no sensor there: kept warm if the room stops
+    assert "living_room" not in s["rules"]  # under the room, no sensor there: no fallback suggested
     assert s["unmatched"] == [{"id": "super", "name": "super room", "loops": []}]
     assert s["was"]["2"] == ["Living room / kitchen"]
 
@@ -376,3 +376,50 @@ def test_sensor_area_shares_a_loop_with_a_room_thermostat_room():
     demands["rt_living"] = demand("rt_living", 23.5, 21.5, on=False)  # 2 °C over, past the 1.5 margin
     w, _, why = room_wants(eff, demands, {}, T, "2026-11-30")
     assert w[4] is False and "over target" in why[4]
+
+
+# ---- second review -------------------------------------------------------------------------
+
+from custom_components.underfloor_heating.areas import rt_owner  # noqa: E402
+from custom_components.underfloor_heating.model import Shared  # noqa: E402
+
+
+def test_a_live_room_wins_over_a_remembered_one_for_the_same_area():
+    dead = RtRoom("rt_old", "Old", ("kitchen",), live=False)
+    live = RtRoom("rt_new", "New", ("kitchen",), live=True)
+    assert rt_owner("kitchen", [dead, live]).id == "rt_new"
+    assert rt_owner("kitchen", [dead]).id == "rt_old"  # remembered, while nothing else claims it
+
+
+def test_a_loop_without_areas_keeps_its_old_rooms_in_area_mode():
+    c = default_config()
+    loops = {**c.loops, 1: replace(c.loops[1], rooms=["rt_living"]), 6: replace(c.loops[6], rooms=["bathroom"])}
+    c = replace(c, loops=loops, rooms={
+        "rt_living": Room("rt_living", "Living", "rt", floor_sensor="sensor.lf", window_sensor="binary_sensor.lw", order=[1]),
+        "bathroom": Room("bathroom", "Bathroom", "local", floor_sensor="sensor.bf", surface_max=29, order=[6])})
+    c = with_areas({4: ["toilet"]}, {"toilet": {"mode": "keep_warm"}}, base=c)
+    built = build(c, [LIVING], NAMES)
+    eff = built.config
+    assert eff.loops[1].rooms == ["rt_living"] and eff.loops[6].rooms == ["bathroom"] and eff.loops[4].rooms == ["area:toilet"]
+    assert eff.rooms["rt_living"].order == [1] and eff.rooms["bathroom"].name == "Bathroom"
+    assert built.surfaces[6] == [("Bathroom", "sensor.bf", 29)] and built.surfaces[1] == [("Living", "sensor.lf", 27)]
+    assert built.windows["rt_living"] == ["binary_sensor.lw"]
+    w, _, _ = room_wants(eff, {"rt_living": demand("rt_living", 20, 21.5)}, {}, T, "2026-11-30")
+    assert w[1] is True  # still decided by its old room
+
+
+def test_a_multi_loop_room_never_overrides_a_shared_loop():
+    c = default_config()
+    loops = {**c.loops, 1: replace(c.loops[1], rooms=["a"]), 2: replace(c.loops[2], rooms=["a", "b"])}
+    c = replace(c, loops=loops, rooms={"a": Room("a", "A", "rt", order=[1, 2], most_open=2), "b": Room("b", "B", "rt", order=[2])},
+                shared={2: Shared(2)})
+    demands = {"a": demand("a", 20.0, 21.0), "b": demand("b", 23.0, 21.0, on=False)}  # b 2 °C over: closes loop 2
+    w, _, why = room_wants(c, demands, {}, T, "2026-11-30")
+    assert w[1] is True and w[2] is False and "margin" in why[2]
+
+
+def test_fallback_is_suggested_only_with_a_sensor():
+    c = default_config()
+    c = replace(c, loops={**c.loops, 2: replace(c.loops[2], rooms=["rt_living"])})
+    s = suggest(c, [LIVING], NAMES, {"sensor.k": "kitchen"})
+    assert s["rules"] == {"kitchen": {"mode": "sensor", "sensor": "sensor.k", "target": 21.0}}  # no keep warm for living_room

@@ -335,3 +335,135 @@ async def test_room_thermostat_before_024_is_named_on_the_page(hass, ufh, hass_w
     assert r["rt_update"] is True
     runtime.store.links["room_thermostat"] = Link("rt-entry", "0.24.0")
     assert (await ask(client, 2, "areas"))["rt_update"] is False
+
+
+# ---- second review -------------------------------------------------------------------------
+
+from homeassistant.config_entries import ConfigEntryState  # noqa: E402
+from pytest_homeassistant_custom_component.common import MockConfigEntry  # noqa: E402
+
+from custom_components.underfloor_heating.model import Room as _Room  # noqa: E402
+
+
+def rt_loaded(hass):
+    MockConfigEntry(domain="room_thermostat", state=ConfigEntryState.LOADED).add_to_hass(hass)
+
+
+async def test_a_deleted_room_stops_deciding_after_two_passes(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Kitchen")
+    rt_loaded(hass)
+    entity_id = rt_room_floor(hass, runtime, "rt_living", "Living", [ids["Kitchen"]])
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 2: replace(cfg.loops[2], areas=[ids["Kitchen"]])},
+                                   area_rules={ids["Kitchen"]: {"mode": "keep_warm"}})
+    await c.evaluate("test")
+    assert "rt_living" in runtime.store.rt_areas
+    hass.states.async_remove(entity_id)  # Room Thermostat deleted the room; its registry entry stays
+    await c.evaluate("test")
+    assert c.built().config.loops[2].rooms == ["rt_living"]  # one pass: maybe a reload
+    await c.evaluate("test")
+    assert "rt_living" not in runtime.store.rt_areas
+    assert c.built().config.loops[2].rooms == [f"area:{ids['Kitchen']}"]  # its fallback rule decides now
+
+
+async def test_a_room_is_kept_while_room_thermostat_is_not_loaded(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Kitchen")
+    entity_id = rt_room_floor(hass, runtime, "rt_living", "Living", [ids["Kitchen"]])
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 2: replace(cfg.loops[2], areas=[ids["Kitchen"]])})
+    await c.evaluate("test")
+    hass.states.async_remove(entity_id)
+    for _ in range(3):
+        await c.evaluate("test")
+    assert "rt_living" in runtime.store.rt_areas
+
+
+async def test_a_partial_save_keeps_the_other_loops_on_their_old_rooms(hass, house, ufh, hass_ws_client):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Toilet", "Kitchen")
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 2: replace(cfg.loops[2], rooms=["rt_living"])},
+                                   rooms={"rt_living": _Room("rt_living", "Living", "rt", order=[2])})
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.24.0")
+    await c.set_demand(Demand("rt_living", True, 20.0, 21.5, False, False, dt_util.utcnow().timestamp()))
+    await c.set_loop(2, "auto")
+    assert runtime.store.loops[2].mode == "auto" and runtime.store.loops[2].hold is None
+    client = await hass_ws_client(hass)
+    conf = await ask(client, 1, "settings/get")
+    conf["loops"]["4"]["areas"] = [ids["Toilet"]]
+    conf["area_rules"] = {ids["Toilet"]: {"mode": "keep_warm"}}
+    await ask(client, 2, "settings/save", config=conf)
+    await hass.async_block_till_done()
+    await c.evaluate("test")
+    st = runtime.store.loops[2]
+    assert (st.mode, st.hold) == ("auto", None) and c.controllable[2]
+    r = await ask(client, 3, "areas")
+    assert r["suggested"] is not None and "4" not in [n for n, a in r["suggested"]["loops"].items() if a]
+
+
+async def test_a_dead_sensor_still_rests_out_of_season_and_raises_a_problem(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Toilet")
+    hass.states.async_set("sensor.toilet_temp", "20.0", {"device_class": "temperature"})
+    cfg = runtime.store.config
+    rules = {ids["Toilet"]: {"mode": "sensor", "sensor": "sensor.toilet_temp", "target": 21.0}}
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 4: replace(cfg.loops[4], areas=[ids["Toilet"]])}, area_rules=rules)
+    c.config_changed()
+    await hass.async_block_till_done()
+    runtime.store.loops[4] = replace(runtime.store.loops[4], changed_at=0)
+    await c.set_loop(4, "auto")
+    assert runtime.store.loops[4].open is True
+    hass.states.async_set("sensor.toilet_temp", "unavailable", {"device_class": "temperature"})
+    await advance(hass, freezer, 121)
+    assert c.verdicts[4].rule == "keep" and runtime.store.loops[4].mode == "auto"
+    p = next(p for p in c.problems if p.key == "sensor_missing")
+    assert "sensor.toilet_temp" in p.title and "2 h" in p.title
+    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, season=False))
+    await c.evaluate("test")
+    assert c.verdicts[4].rule == "season"  # the dead sensor does not keep the loop out of its summer rest
+
+
+async def test_saving_areas_with_an_older_room_thermostat_is_refused(hass, ufh, hass_ws_client):
+    runtime = rt(hass, ufh)
+    ids = areas(hass, "Toilet")
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.23.0")
+    client = await hass_ws_client(hass)
+    conf = await ask(client, 1, "settings/get")
+    conf["loops"]["4"]["areas"] = [ids["Toilet"]]
+    err = await fails(client, 2, "settings/save", config=conf)
+    assert err["code"] == "invalid:loops" and "Update Room Thermostat to 0.24 first" in err["message"]
+
+
+async def test_unlink_keeps_own_sensor_demands_and_map_is_refused_with_areas(hass, house, ufh, hass_ws_client):
+    from custom_components.underfloor_heating.services import unlink
+
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Toilet")
+    hass.states.async_set("sensor.toilet_temp", "20.0", {"device_class": "temperature"})
+    cfg = runtime.store.config
+    rules = {ids["Toilet"]: {"mode": "sensor", "sensor": "sensor.toilet_temp", "target": 21.0}}
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 4: replace(cfg.loops[4], areas=[ids["Toilet"]])}, area_rules=rules)
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.24.0")
+    await c.set_demand(Demand("rt_living", True, 20.0, 21.5, False, False, dt_util.utcnow().timestamp()))
+    await unlink(runtime, "room_thermostat")
+    assert "rt_living" not in c.demands and f"area:{ids['Toilet']}" in c.demands
+    client = await hass_ws_client(hass)
+    err = await fails(client, 1, "setup/map", n=2, rooms=["x"])
+    assert "areas" in err["message"]
+    state = hass.states.get(next(e.entity_id for e in er.async_get(hass).entities.values()
+                                 if e.platform == "underfloor_heating" and e.unique_id.endswith("loop_4_valve")))
+    assert state.attributes["rooms"] == [f"area:{ids['Toilet']}"] and state.attributes["room_names"] == ["Toilet"]
+
+
+async def test_most_open_must_be_a_whole_number(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    conf = await ask(client, 1, "settings/get")
+    conf["area_settings"] = {"x": {"order": [1, 2], "most_open": 1.5}}
+    assert (await fails(client, 2, "settings/save", config=conf))["code"] == "invalid:area_settings.x.most_open"

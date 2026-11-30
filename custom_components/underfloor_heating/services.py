@@ -91,7 +91,9 @@ async def _link(hass: HomeAssistant, call: ServiceCall) -> dict:
 async def unlink(runtime, domain: str) -> None:
     runtime.store.links.pop(domain, None)
     if domain == "room_thermostat":
-        runtime.coordinator.demands.clear()
+        # Room Thermostat's demands go; areas on their own sensors keep theirs.
+        for room in [r for r in runtime.coordinator.demands if not r.startswith("area:")]:
+            del runtime.coordinator.demands[room]
     await runtime.store.async_save_now()
     await runtime.coordinator.evaluate("unlinked")
 

@@ -36,6 +36,7 @@ class RtRoom:
     name: str
     areas: tuple[str, ...] = ()
     floor: bool = True  # the room heats with the floor; only then does it decide its areas here
+    live: bool = True  # its entity has a state now (not only remembered)
 
 
 @dataclass(frozen=True)
@@ -69,11 +70,15 @@ class Built:
     follows: dict[str, str] = field(default_factory=dict)  # follower decider id → the decider it mirrors
     floors: dict[str, AreaFloor] = field(default_factory=dict)  # area → its floor settings (stored, or the old room's)
     covers: dict[str, list[str]] = field(default_factory=dict)  # decider id → the areas it decides
+    surfaces: dict[int, list[tuple[str, str, float]]] = field(default_factory=dict)  # loop → (name, floor sensor, limit)
+    windows: dict[str, list[str]] = field(default_factory=dict)  # decider id → its window sensors
 
 
 def rt_owner(area: str, rt_rooms: list[RtRoom]) -> RtRoom | None:
-    """The Room Thermostat room that decides an area: one that has it and heats with the floor."""
-    return next((r for r in rt_rooms if area in r.areas and r.floor), None)
+    """The Room Thermostat room that decides an area: one that has it and heats with the floor; a room
+    with a state now before one only remembered."""
+    rooms = [r for r in rt_rooms if area in r.areas and r.floor]
+    return next((r for r in rooms if r.live), rooms[0] if rooms else None)
 
 
 def decider(area: str, rules: dict[str, dict], rt_rooms: list[RtRoom], names: dict[str, str],
@@ -120,7 +125,16 @@ def build(cfg: Config, rt_rooms: list[RtRoom], names: dict[str, str]) -> Built:
     loops = {}
     first: dict[str, Decider] = {}
     covers: dict[str, list[str]] = {}
+    legacy_ids: dict[str, list[int]] = {}
     for n, loop in sorted(cfg.loops.items()):
+        if not loop.areas:
+            # A loop not given areas yet keeps its old rooms, as before areas.
+            ids = [r for r in loop.rooms if r in cfg.rooms]
+            for r in ids:
+                legacy_ids.setdefault(r, []).append(n)
+            per_loop[n] = []
+            loops[n] = replace(loop, rooms=ids)
+            continue
         decs = [(a, decider(a, cfg.area_rules, rt_rooms, names)) for a in dict.fromkeys(loop.areas)]
         per_loop[n] = decs
         for a, d in decs:
@@ -173,9 +187,30 @@ def build(cfg: Config, rt_rooms: list[RtRoom], names: dict[str, str]) -> Built:
             targets[rid] = target_of(cfg.area_rules.get(rid[len(PREFIX):]) or {})
         rooms[rid] = Room(rid, name, "rt" if d.kind == "rt" else "local", sensor, None, SURFACE_MAX,
                           order, min(max(most, 1), max(len(order), 1)), None)
+    for rid in legacy_ids:
+        if rid in rooms:
+            continue
+        r = cfg.rooms[rid]
+        mine = [m for m in sorted(loops) if rid in loops[m].rooms]
+        order = [m for m in r.order if m in mine] + [m for m in mine if m not in r.order]
+        rooms[rid] = replace(r, order=order, most_open=min(max(r.most_open, 1), max(len(order), 1)))
+    surfaces: dict[int, list[tuple[str, str, float]]] = {}
+    for n, loop in loops.items():
+        if cfg.loops[n].areas:
+            surfaces[n] = [(names.get(a, a), floors[a].floor_sensor, floors[a].surface_max)
+                           for a, _d in per_loop[n] if floors[a].floor_sensor]
+        else:
+            surfaces[n] = [(cfg.rooms[r].name, cfg.rooms[r].floor_sensor, cfg.rooms[r].surface_max)
+                           for r in loop.rooms if cfg.rooms[r].floor_sensor]
+    windows: dict[str, list[str]] = {}
+    for rid, covered in covers.items():
+        windows[rid] = [floors[a].window_sensor for a in covered if floors[a].window_sensor]
+    for rid in legacy_ids:
+        if cfg.rooms[rid].window_sensor and cfg.rooms[rid].window_sensor not in windows.get(rid, []):
+            windows.setdefault(rid, []).append(cfg.rooms[rid].window_sensor)
     shared = {n: cfg.shared.get(n) or Shared(n) for n, loop in loops.items() if len(loop.rooms) >= 2}
     return Built(replace(cfg, loops=loops, rooms=rooms, shared=shared), frozenset(keep), targets=targets,
-                 areas=per_loop, follows=follows, floors=floors, covers=covers)
+                 areas=per_loop, follows=follows, floors=floors, covers=covers, surfaces=surfaces, windows=windows)
 
 
 def target_of(rule: dict) -> float:
@@ -350,8 +385,8 @@ def suggest(cfg: Config, rt_rooms: list[RtRoom], names: dict[str, str], sensor_a
         for a in areas:
             if rt_owner(a, rt_rooms) is None and a not in rules and (len(areas) == 1 or sensor_area.get(room.sensor) == a):
                 rules[a] = {"mode": "sensor", "sensor": room.sensor, "target": TARGET}
-    # Every suggested area gets a rule where one can be found: its own temperature sensor; an area a
-    # Room Thermostat room decides gets one too (kept warm if it has no sensor), for when the room no longer does.
+    # Every suggested area with a temperature sensor gets a rule on it; for an area a Room Thermostat room
+    # decides, that is what decides once the area leaves the room. Keep warm is only ever the owner's pick.
     in_area: dict[str, list[str]] = {}
     for entity, area in sorted(sensor_area.items()):
         in_area.setdefault(area, []).append(entity)
@@ -360,8 +395,6 @@ def suggest(cfg: Config, rt_rooms: list[RtRoom], names: dict[str, str], sensor_a
             continue
         if in_area.get(a):
             rules[a] = {"mode": "sensor", "sensor": in_area[a][0], "target": TARGET}
-        elif rt_owner(a, rt_rooms) is not None:
-            rules[a] = {"mode": "keep_warm"}
 
     def label(rid: str) -> str:
         rt = rt_by_id.get(rid)

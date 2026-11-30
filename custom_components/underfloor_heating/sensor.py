@@ -90,11 +90,12 @@ class Valve(UfhEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         store, c = self.runtime.store, self.coordinator
-        loop, st = store.config.loops[self.n], store.loops.get(self.n)
+        cfg = c.last_built.config if c.last_built is not None else store.config  # with areas: their deciders
+        loop, st = cfg.loops[self.n], store.loops.get(self.n)
         v = c.verdicts.get(self.n)
         return {
             "name": loop.name, "rooms": list(loop.rooms),
-            "room_names": [store.config.rooms[r].name if r in store.config.rooms else r for r in loop.rooms],
+            "room_names": [cfg.rooms[r].name if r in cfg.rooms else r for r in loop.rooms],
             "wanted": None if v is None else ("open" if v.open else "closed"),
             "reason": None if v is None else v.reason,
             "manual": st is not None and (st.mode == "manual" or st.hold is not None),

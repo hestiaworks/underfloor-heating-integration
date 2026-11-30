@@ -18,7 +18,7 @@ from dataclasses import asdict, replace
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -81,7 +81,9 @@ class UfhCoordinator:
         self.unknown_since: dict[int, float | None] = {}
         self.demands: dict[str, Demand] = store.demands  # kept across restarts
         self.verdicts: dict[int, Verdict] = {}
-        self.pass_demands: dict[str, Demand] = {}  # every decider's demand in the last pass (areas included)
+        self.pass_demands: dict[str, Demand] = {}
+        self.last_built: Built | None = None
+        self._rt_gone: dict[str, int] = {}  # Room Thermostat room → passes its entity has had no state  # every decider's demand in the last pass (areas included)
         self.valves: dict[int, str] = {}
         self.controllable: dict[int, bool] = {}
         self.problems: list[diagnostics.Problem] = []
@@ -172,14 +174,16 @@ class UfhCoordinator:
                     out.append((entry, state))
         return out
 
-    def rt_rooms(self) -> list[RtRoom]:
+    def rt_rooms(self, counting: bool = False) -> list[RtRoom]:
         """Room Thermostat's rooms and their areas, read from its climate entities while linked.
 
         What was last read is remembered: while an entity is missing, unavailable or says nothing about
-        its areas (a restart, a reload), the room keeps the areas it had. A room whose entity is gone
-        from the registry was deleted and is forgotten."""
+        its areas (a restart, a reload), the room keeps the areas it had. A room counts as deleted, and is
+        forgotten, once its registry entry is gone, or while Room Thermostat is loaded its entity has had
+        no state for two passes in a row (`counting`: this is a pass)."""
         if "room_thermostat" not in self.store.links:
             return []
+        loaded = any(e.state is ConfigEntryState.LOADED for e in self.hass.config_entries.async_entries("room_thermostat"))
         cache = self.store.rt_areas
         out: dict[str, RtRoom] = {}
         for entry in er.async_get(self.hass).entities.values():
@@ -194,21 +198,31 @@ class UfhCoordinator:
                 if cache.get(rid) != record:
                     cache[rid] = record
                     self.store.schedule_save()
+                self._rt_gone.pop(rid, None)
+                live = True
             elif rid in cache:
-                record = cache[rid]
+                record, live = cache[rid], False
+                if state is None and loaded and counting:
+                    self._rt_gone[rid] = self._rt_gone.get(rid, 0) + 1
+                elif state is not None or not loaded:
+                    self._rt_gone.pop(rid, None)
+                if self._rt_gone.get(rid, 0) >= 2:
+                    continue  # deleted: dropped from the cache below
             else:
                 continue
-            out[rid] = RtRoom(rid, record["name"], tuple(record["areas"]), record.get("floor") is not False)
+            out[rid] = RtRoom(rid, record["name"], tuple(record["areas"]), record.get("floor") is not False, live)
         for rid in [r for r in cache if r not in out]:
             del cache[rid]
+            self._rt_gone.pop(rid, None)
+            self.store.schedule_save()
         return list(out.values())
 
     def area_names(self) -> dict[str, str]:
         return {a.id: a.name for a in ar.async_get(self.hass).async_list_areas()}
 
-    def built(self) -> Built:
+    def built(self, counting: bool = False) -> Built:
         """What the room logic runs on: the old rooms until areas are saved, then deciders from areas."""
-        return build(self.store.config, self.rt_rooms(), self.area_names())
+        return build(self.store.config, self.rt_rooms(counting), self.area_names())
 
     def _season(self) -> bool:
         if "room_thermostat" in self.store.links:
@@ -395,7 +409,8 @@ class UfhCoordinator:
 
     async def _evaluate(self) -> None:
         hass, store = self.hass, self.store
-        built = self.built()
+        built = self.built(counting=True)
+        self.last_built = built
         cfg, s = built.config, store.config.settings
         now = self._now()
         today = dt_util.as_local(dt_util.utc_from_timestamp(now)).date().isoformat()
@@ -421,16 +436,14 @@ class UfhCoordinator:
                 room_reasons[n] = f"{cfg.rooms[loop.rooms[0]].name} kept warm all season"
         windows: dict[str, float] = {}
         loop_surface = None
-        if built.covers:  # with areas: floor and window sensors are the areas'
-            names = self.area_names()
-            for rid, covered in built.covers.items():
-                for a in covered:
-                    w = built.floors[a].window_sensor
-                    st_w = hass.states.get(w) if w else None
+        if built.surfaces:  # with areas: floor and window sensors are the areas' (or a loop's old rooms')
+            for rid, sensors in built.windows.items():
+                for w in sensors:
+                    st_w = hass.states.get(w)
                     if st_w is not None and st_w.state == "on":
                         windows[rid] = min(windows.get(rid, math.inf), st_w.last_changed.timestamp())
-            loop_surface = {n: [(names.get(a, a), _float(hass.states.get(built.floors[a].floor_sensor)), built.floors[a].surface_max)
-                                for a, _d in built.areas.get(n, []) if built.floors[a].floor_sensor] for n in cfg.loops}
+            loop_surface = {n: [(name, _float(hass.states.get(sensor)), limit) for name, sensor, limit in built.surfaces.get(n, [])]
+                            for n in cfg.loops}
         else:
             for rid, room in cfg.rooms.items():
                 st_w = hass.states.get(room.window_sensor) if room.window_sensor else None
@@ -458,11 +471,22 @@ class UfhCoordinator:
                 store.loops[n] = replace(st, mode="manual", hold=st.open if st.hold is None else st.hold)
         self.controllable = {n: ctl[n] or (n in waiting and store.loops[n].mode == "auto") for n in cfg.loops}
 
-        verdicts = decide(cfg, store.loops, guard, inputs, ctl)
+        # A waiting loop still in Auto: the surface limit, the season and the window pause still apply;
+        # past them it is kept as it is (no room logic).
+        missing = {}
+        for n in waiting:
+            rid = next(r for r in cfg.loops[n].rooms if r in pending)
+            src = built.follows.get(rid, rid)
+            sensor = cfg.rooms[src].sensor if src in cfg.rooms else None
+            missing[n] = (sensor or "its area's sensor", store.sensor_seen.get(src))
+            if store.loops[n].mode == "auto":
+                wants[n] = None
+        decide_ctl = {n: ctl[n] or (n in waiting and store.loops[n].mode == "auto") for n in cfg.loops}
+        verdicts = decide(cfg, store.loops, guard, inputs, decide_ctl)
         for n in waiting:
             v = verdicts[n]
-            if v.rule == "manual" and store.loops[n].mode == "auto":
-                verdicts[n] = Verdict(v.open, "No reading from its area's sensor · kept as it is", "keep", v.surface_closed)
+            if v.rule == "keep":
+                verdicts[n] = Verdict(v.open, f"No reading from {missing[n][0]} · kept as it is", "keep", v.surface_closed)
         verdicts = self._apply_exercise(verdicts, now, guard)
         if self.override is not None and self.override_until is not None and now >= self.override_until:
             self.override = None
@@ -484,6 +508,12 @@ class UfhCoordinator:
         self.problems = diagnostics.evaluate(
             now, cfg, self.supply, guard, self.valves, self.unknown_since, verdicts, store.loops, self.controllable, rt_linked,
             self._plug_power_on(), store.last_opened, self.override is not None)
+        for sensor, seen in sorted(set(missing.values()), key=lambda x: x[0]):
+            gone = f" for {int((now - seen) // 3600)} h" if seen else ""
+            self.problems.append(diagnostics.Problem(
+                "sensor_missing", "warning", f"No reading from {sensor}{gone} · loop kept as it is",
+                "The area's own sensor has not reported for over 90 min, so its loop keeps its valve as it is. "
+                "The surface limit, the season, the window pause and the supply guard still apply."))
         lost = lost_floor_sensors(store.config, built)
         if lost and s.surface_limit:
             self.problems.append(diagnostics.Problem(

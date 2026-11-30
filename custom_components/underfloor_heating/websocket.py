@@ -404,6 +404,8 @@ def _validate(raw: dict) -> Config:
         _entity(f.window_sensor, "The window sensor", "area_settings", a, "window_sensor", optional=True)
         if isinstance(f.surface_max, bool) or not isinstance(f.surface_max, (int, float)) or not 20 <= f.surface_max <= 35:
             raise _bad("The surface limit must be 20–35 °C", "area_settings", a, "surface_max")
+        if isinstance(f.most_open, bool) or not isinstance(f.most_open, int):
+            raise _bad("Most loops open at once must be a whole number", "area_settings", a, "most_open")
         if f.order and not 1 <= f.most_open <= len(f.order):
             raise _bad(f"Most loops open at once must be between 1 and {len(f.order)}", "area_settings", a, "most_open")
     for n, loop in cfg.loops.items():
@@ -428,6 +430,8 @@ def _validate(raw: dict) -> Config:
         if getattr(s, field) < 0:
             raise _bad("Times cannot be negative", "settings", field)
     for rid, room in cfg.rooms.items():
+        if isinstance(room.most_open, bool) or not isinstance(room.most_open, int):
+            raise _bad(f"{room.name}: most loops open at once must be a whole number", "rooms", rid, "most_open")
         if room.order and not 1 <= room.most_open <= len(room.order):
             raise _bad(f"{room.name}: most loops open at once must be between 1 and {len(room.order)}", "rooms", rid, "most_open")
     for n, loop in cfg.loops.items():
@@ -470,11 +474,18 @@ def save_areas_or_rooms(hass: HomeAssistant, cfg: Config) -> Config:
     if not area_mode(cfg):
         return normalize_rooms(cfg, room_info(hass, runtime.store.config, "room_thermostat" in runtime.store.links))
     names, rt_rooms = c.area_names(), c.rt_rooms()
+    if rt_too_old(runtime.store):
+        raise _bad("Update Room Thermostat to 0.24 first, so its rooms keep deciding their floor", "loops")
     try:
         cfg = check_areas(cfg, names, rt_rooms)
     except AreaInvalid as err:
         raise _bad(err.message, *err.path) from err
     return settle_areas(cfg, rt_rooms, names)
+
+
+def rt_too_old(store) -> bool:
+    link = store.links.get("room_thermostat")
+    return link is not None and AwesomeVersion(link.version) < AwesomeVersion(AREAS_FROM)
 
 
 def sensor_areas(hass: HomeAssistant) -> dict[str, str]:
@@ -509,12 +520,19 @@ def ws_areas(hass, connection, msg) -> None:
         room = rt_owner(a.id, rt_rooms)
         areas.append({"id": a.id, "name": a.name, "room": {"id": room.id, "name": room.name} if room else None,
                       "sensors": sorted(e for e, area in where.items() if area == a.id)})
-    link = runtime.store.links.get("room_thermostat")
+    suggested = suggest(cfg, rt_rooms, names, where)
+    empty = {n for n, loop in cfg.loops.items() if not loop.areas}
+    if area_mode(cfg):
+        # Saved in part: suggestions only for the loops still on their old rooms.
+        suggested["loops"] = {n: a for n, a in suggested["loops"].items() if int(n) in empty}
+        suggested["unmatched"] = [u for u in suggested["unmatched"] if set(u["loops"]) & empty]
+    if not any(suggested["loops"].values()) and not suggested["unmatched"]:
+        suggested = None
     connection.send_result(msg["id"], {
         "areas": areas,
         # A linked Room Thermostat older than 0.24 does not say which areas its rooms have.
-        "rt_update": link is not None and AwesomeVersion(link.version) < AwesomeVersion(AREAS_FROM),
-        "suggested": None if area_mode(cfg) else suggest(cfg, rt_rooms, names, where),
+        "rt_update": rt_too_old(runtime.store),
+        "suggested": suggested,
     })
 
 
@@ -731,6 +749,9 @@ async def ws_room_add(hass, connection, msg) -> None:
 async def ws_map(hass, connection, msg) -> None:
     runtime = _runtime(hass)
     cfg = runtime.store.config
+    if area_mode(cfg):
+        connection.send_error(msg["id"], "areas", "Loops heat areas now: choose them in Settings → Loops")
+        return
     n = msg["n"]
     loops = {**cfg.loops, n: replace(cfg.loops[n], rooms=list(msg["rooms"]), name=msg.get("name") or cfg.loops[n].name)}
     try:
