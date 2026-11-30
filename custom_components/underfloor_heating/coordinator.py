@@ -20,7 +20,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
@@ -31,6 +31,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from . import diagnostics, rooms as room_logic
+from .areas import Built, RtRoom, build, sensor_demand
 from .asking import CHECK_STEP_S, SETTLE_S, any_open, check_plan, decide as work_out, flags, levels_from, numbers
 from .const import (
     DOMAIN,
@@ -136,10 +137,12 @@ class UfhCoordinator:
         relays = [loop.relay for loop in cfg.loops.values()]
         self._watch = [async_track_state_change_event(self.hass, relays, self._relay_changed)]
         others = [cfg.supply, cfg.ret]
-        others += [r.floor_sensor for r in cfg.rooms.values() if r.floor_sensor]
-        others += [r.window_sensor for r in cfg.rooms.values() if r.window_sensor]
+        rooms = list(cfg.rooms.values()) + list(cfg.area_rooms.values())
+        others += [r.floor_sensor for r in rooms if r.floor_sensor]
+        others += [r.window_sensor for r in rooms if r.window_sensor]
         if cfg.settings.pump_plug:
             others.append(cfg.settings.pump_plug)
+        others += [r["sensor"] for r in cfg.area_rules.values() if r.get("mode") == "sensor" and r.get("sensor")]
         self._watch.append(async_track_state_change_event(self.hass, others, self._other_changed))
 
     def config_changed(self) -> None:
@@ -166,6 +169,25 @@ class UfhCoordinator:
                 if state is not None:
                     out.append((entry, state))
         return out
+
+    def rt_rooms(self) -> list[RtRoom]:
+        """Room Thermostat's rooms and their areas, read from its climate entities while linked."""
+        if "room_thermostat" not in self.store.links:
+            return []
+        out = []
+        for entry, state in self._rt_climates():
+            a = state.attributes
+            rid = a.get("room_id") or entry.unique_id
+            areas = a.get("areas") if isinstance(a.get("areas"), (list, tuple)) else []
+            out.append(RtRoom(rid, a.get("friendly_name") or rid, tuple(x for x in areas if isinstance(x, str))))
+        return out
+
+    def area_names(self) -> dict[str, str]:
+        return {a.id: a.name for a in ar.async_get(self.hass).async_list_areas()}
+
+    def built(self) -> Built:
+        """What the room logic runs on: the old rooms until areas are saved, then deciders from areas."""
+        return build(self.store.config, self.rt_rooms(), self.area_names())
 
     def _season(self) -> bool:
         if "room_thermostat" in self.store.links:
@@ -306,7 +328,8 @@ class UfhCoordinator:
 
     async def _evaluate(self) -> None:
         hass, store = self.hass, self.store
-        cfg, s = store.config, store.config.settings
+        built = self.built()
+        cfg, s = built.config, store.config.settings
         now = self._now()
         today = dt_util.as_local(dt_util.utc_from_timestamp(now)).date().isoformat()
         self.supply = _float(hass.states.get(cfg.supply))
@@ -323,21 +346,41 @@ class UfhCoordinator:
         self.heating_season = self._season()
         rt_linked = "room_thermostat" in store.links
         surface = {rid: _float(hass.states.get(r.floor_sensor)) for rid, r in cfg.rooms.items() if r.floor_sensor}
-        wants, store.rooms, room_reasons = room_logic.room_wants(cfg, self.demands, store.rooms, now, today)
+        # An area on its own sensor decides like a room: below its target it asks for heat.
+        live_sensor = set()
+        for rid, target in built.targets.items():
+            reading = _float(hass.states.get(cfg.rooms[rid].sensor))
+            prev = self.demands.get(rid)
+            got = sensor_demand(bool(prev and prev.demand), bool(prev and prev.frost), reading, target)
+            if got is None:
+                self.demands.pop(rid, None)  # no reading: no demand, the loop stays as it is
+                continue
+            self.demands[rid] = Demand(rid, got[0], reading, target, False, got[1], now)
+            live_sensor.add(rid)
+        # A kept-warm area asks for heat all the time; the season, surface and safety rules still come first.
+        demands = {**self.demands, **{rid: Demand(rid, True, None, None, False, False, now) for rid in built.keep_warm}}
+        wants, store.rooms, room_reasons = room_logic.room_wants(cfg, demands, store.rooms, now, today)
+        for n, loop in cfg.loops.items():
+            if loop.rooms and set(loop.rooms) <= built.keep_warm and n in room_reasons:
+                room_reasons[n] = f"{cfg.rooms[loop.rooms[0]].name} kept warm all season"
         windows = {}
         for rid, room in cfg.rooms.items():
             st_w = hass.states.get(room.window_sensor) if room.window_sensor else None
             if st_w is not None and st_w.state == "on":
                 windows[rid] = st_w.last_changed.timestamp()
-        inputs = Inputs(now, self.supply, self.heating_season, rt_linked, self.demands, surface, wants, room_reasons,
+        inputs = Inputs(now, self.supply, self.heating_season, rt_linked, demands, surface, wants, room_reasons,
                         windows)
 
         # Hand-over: a loop Room Thermostat can now control is held where it is until Auto.
-        ctl = {n: controllable(n, cfg, inputs, store.heard) for n in cfg.loops}
+        own = built.keep_warm | live_sensor
+        ctl = {n: controllable(n, cfg, inputs, store.heard) or bool(set(cfg.loops[n].rooms) & own)
+               for n in cfg.loops}
         for n, st in store.loops.items():
             if ctl[n] and st.mode == "manual":
                 store.loops[n] = replace(st, mode="auto", hold=st.open)
-                log_decision(hass, store, f"{cfg.loops[n].name} can follow Room Thermostat",
+                kept = set(cfg.loops[n].rooms) <= built.keep_warm
+                by = "can be kept warm all season" if kept else "can follow its rooms" if set(cfg.loops[n].rooms) & live_sensor else "can follow Room Thermostat"
+                log_decision(hass, store, f"{cfg.loops[n].name} {by}",
                              "Held where it is until you choose Auto")
             elif not ctl[n] and st.mode == "auto":
                 store.loops[n] = replace(st, mode="manual", hold=st.open if st.hold is None else st.hold)

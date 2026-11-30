@@ -41,7 +41,8 @@ class Loop:
     name: str
     relay: str
     valve_type: Literal["no", "nc"] = DEFAULT_VALVE_TYPE
-    rooms: list[str] = field(default_factory=list)
+    rooms: list[str] = field(default_factory=list)  # before areas: room ids; kept unused once areas are saved
+    areas: list[str] = field(default_factory=list)  # Home Assistant area ids the loop heats
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,10 @@ class Config:
     settings: Settings = field(default_factory=Settings)
     supply: str = DEFAULT_SUPPLY
     ret: str = DEFAULT_RETURN
+    # Per area without a Room Thermostat room: {"mode": "sensor"|"follow"|"keep_warm", "sensor"?, "follow_area"?}
+    area_rules: dict[str, dict] = field(default_factory=dict)
+    # Once areas are saved: each decider's floor settings (order, most open, floor and window sensors), by decider id.
+    area_rooms: dict[str, Room] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -115,6 +120,8 @@ class Config:
             "settings": asdict(self.settings),
             "supply": self.supply,
             "ret": self.ret,
+            "area_rules": {a: dict(r) for a, r in self.area_rules.items()},
+            "area_rooms": {k: asdict(r) for k, r in self.area_rooms.items()},
         }
 
     @classmethod
@@ -126,8 +133,11 @@ class Config:
             loops[n] = _build(Loop, {"n": n, "name": f"Loop {n}", "relay": DEFAULT_RELAYS.get(n, ""), **raw})
         rooms = {k: _build(Room, {"id": k, "name": k, "source": "local", **raw}) for k, raw in (d.get("rooms") or {}).items()}
         shared = {int(k): _build(Shared, {"n": int(k), **raw}) for k, raw in (d.get("shared") or {}).items()}
+        area_rooms = {k: _build(Room, {"id": k, "name": k, "source": "local", **raw})
+                      for k, raw in (d.get("area_rooms") or {}).items()}
+        rules = {str(a): dict(r) for a, r in (d.get("area_rules") or {}).items() if isinstance(r, dict)}
         return cls(
-            loops=loops, rooms=rooms, shared=shared,
+            loops=loops, rooms=rooms, shared=shared, area_rules=rules, area_rooms=area_rooms,
             settings=_build(Settings, d.get("settings") or {}),
             supply=d.get("supply", base.supply), ret=d.get("ret", base.ret),
         )
@@ -153,6 +163,11 @@ def speed_key(s: Settings, pump_on: bool | None) -> str:
 
 def calibrated(s: Settings) -> bool:
     return s.flow_one.get(str(s.pump_speed)) is not None
+
+
+def area_mode(cfg: Config) -> bool:
+    """Areas decide once the owner has saved any; until then the old rooms do, exactly as before."""
+    return any(loop.areas for loop in cfg.loops.values())
 
 
 def shared_loops(cfg: Config) -> set[int]:

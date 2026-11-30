@@ -588,6 +588,52 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .fsensor{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0}
 .wrap.guide{grid-template-columns:minmax(0,1fr);max-width:900px}
 .chips .chip{height:34px}
+/* Areas: the loops table, the autocomplete, who decides each area */
+.lshead.ar,.lsrow.ar{grid-template-columns:36px minmax(0,1.2fr) minmax(0,1.6fr) 150px 72px}
+@container page (max-width:760px){.lshead.ar{display:none}.lsrow.ar{grid-template-columns:28px minmax(0,1fr) auto}.lsrow.ar > :nth-child(2){grid-column:2;grid-row:1}.lsrow.ar > :nth-child(3),.lsrow.ar > :nth-child(4){grid-column:2 / -1}.lsrow.ar > :nth-child(5){grid-column:3;grid-row:1}}
+.dlist{display:flex;flex-direction:column;gap:4px;font:400 13px/1.35 Barlow;min-width:0}
+.dlist b{font-weight:600;color:var(--ink)}
+.dlist span{color:var(--muted)}
+.dlist .none{color:var(--pending)}
+.ac{position:relative;max-width:640px}
+.ac-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px;padding:5px 6px;border:1px solid var(--line);border-radius:2px;background:var(--canvas);box-sizing:border-box;min-width:0}
+.ac.open .ac-box{outline:2px solid var(--accent);outline-offset:1px;position:relative;z-index:20}
+.ac-box input{flex:1 1 120px;min-width:80px;height:32px;border:0;background:transparent;color:var(--ink);font:400 14px/1 Barlow;padding:0 6px;outline:none}
+.bp .ac-box input:focus-visible{outline:none}
+.ac:not(.open) .ac-box:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.tok{display:inline-flex;align-items:center;gap:6px;padding:4px 4px 4px 10px;border:1px solid var(--line);border-radius:2px;background:var(--raised);max-width:100%;min-width:0;box-sizing:border-box}
+.tok .tt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tok .tn{font:600 13px/1.2 Barlow;color:var(--ink)}
+.tok .tw{font:400 11px/1.2 Barlow;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tok .tx{width:28px;height:28px;border:0;background:none;color:var(--muted);font:400 16px/1 Barlow;cursor:pointer;flex:none}
+.tok .tx:hover{color:var(--ink)}
+.tok .tx:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tok.sug{border-style:dashed;background:var(--wash)}
+.sugtag{font:600 10px/1 Barlow;letter-spacing:.1em;text-transform:uppercase;color:var(--accent-ink);margin-left:2px}
+.ac-menu{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:20;background:var(--raised);border:1px solid var(--line);border-radius:2px;padding:4px 0;box-shadow:0 8px 24px rgba(0,0,0,.35);max-height:280px;overflow:auto}
+.bp.light .ac-menu{box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.ac-opt{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:40px;padding:6px 14px;border:0;background:none;color:var(--ink);font:400 14px/1.3 Barlow;text-align:left;cursor:pointer}
+.ac-opt:hover,.ac-opt.hi{background:var(--surface)}
+.ac-opt .meta{font:400 12px/1.3 Barlow;color:var(--muted);text-align:right}
+.ac-opt b{font-weight:700;color:var(--accent-ink)}
+.ac-foot{padding:8px 14px;border-top:1px solid var(--line);font:400 12px/1.4 Barlow;color:var(--muted)}
+.ac-none{padding:8px 14px;font:400 13px/1.4 Barlow;color:var(--muted)}
+.fieldblock{display:flex;flex-direction:column;gap:8px;padding:16px 20px}
+.fieldblock .fl{font:600 12px/1 Barlow;color:var(--muted)}
+.fieldblock .hint{font:400 12px/1.5 Barlow;color:var(--muted)}
+.dec{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 20px}
+.dec-l{font:600 13px/1.3 Barlow;min-width:190px}
+.dec .ferr{flex-basis:100%}
+.dec .dd-menu{max-height:280px;overflow:auto}
+.seg.sm button{height:30px;padding:0 10px;font-size:12px}
+.dd-btn.mono{font-family:'Roboto Mono',monospace;font-size:13px}
+.exrow{display:grid;grid-template-columns:200px minmax(0,1fr) auto;gap:16px;align-items:center;padding:12px 16px}
+.exrow .ac{max-width:none}
+.exrow.warnrow{box-shadow:inset 3px 0 0 var(--pending)}
+.lnk{background:none;border:0;padding:0;color:var(--accent-ink);font:600 13px/1.4 Barlow;cursor:pointer;text-decoration:underline}
+.lnk.quiet{color:var(--muted);font:400 12px/1.5 Barlow;text-decoration:underline}
+.btn.dangerq{background:transparent;border-color:var(--line);color:var(--danger)}
+@container page (max-width:760px){.fieldblock,.dec{padding-left:16px;padding-right:16px}.dec-l{min-width:0;flex-basis:100%}.dec .seg{display:flex;width:100%}.dec .seg button{flex:1;padding:4px 6px;height:auto;min-height:36px;white-space:normal;line-height:1.2}.dec .dd,.dec .dd-btn{max-width:100%}.dec .dd-btn{overflow:hidden;text-overflow:ellipsis}.exrow{grid-template-columns:minmax(0,1fr) auto;row-gap:8px}.exrow .ac{grid-column:1 / -1;grid-row:2}.ac-menu{max-height:240px}}
 @container page (max-width:760px){.lshead{display:none}.lsrow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}.lsrow > :nth-child(3),.lsrow > :nth-child(4),.lsrow > :nth-child(5){grid-column:2 / -1}.lsrow > :nth-child(6){grid-column:3;grid-row:1}.leditfoot,.picker{padding-left:16px;padding-right:16px}.fsensor{align-items:flex-start}}
 .progress > div{height:100%;background:var(--accent)}
 .wrap .footer .spacer{flex:1}
@@ -1178,6 +1224,11 @@ class UnderfloorHeatingPage extends HTMLElement {
     this._root.addEventListener("dblclick", (e) => this._ck.dbl(e));
     this._root.addEventListener("input", (e) => this._input(e));
     this._root.addEventListener("change", (e) => this._input(e));
+    this._root.addEventListener("focusin", (e) => {
+      const key = e.target?.dataset?.ac;
+      if (key && this._s.acOpen !== key) { this._s.acOpen = key; this._s.acq = ""; this._s.acHi = 0; this._render(); }
+    });
+    this._root.addEventListener("keydown", (e) => this._acKey(e));
   }
 
   set hass(value) {
@@ -1221,7 +1272,9 @@ class UnderfloorHeatingPage extends HTMLElement {
   async _loadSettings() {
     try {
       this._settings = await this._hass.callWS({ type: "underfloor_heating/settings/get" });
-      if (this._s.tab === "Settings" || this._s.setup) this._draft = JSON.parse(JSON.stringify(this._settings));
+      await this._loadAreas();
+      if (this._s.tab === "Settings") this._draft = this._freshDraft();
+      else if (this._s.setup) this._draft = JSON.parse(JSON.stringify(this._settings));
     } catch (err) {
       this._error = errText(err);
     }
@@ -1238,7 +1291,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     if (patch.tab && location.hash.slice(1).toLowerCase() !== patch.tab.toLowerCase()) {
       try { history.replaceState(history.state, "", location.pathname + location.search + "#" + patch.tab.toLowerCase()); } catch (_e) { /* an embedding that forbids it */ }
     }
-    if (patch.tab === "Settings") this._draft = this._settings ? JSON.parse(JSON.stringify(this._settings)) : null;
+    if (patch.tab === "Settings") this._draft = this._settings ? this._freshDraft() : null;
     this._render();
   }
 
@@ -1407,7 +1460,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   }
 
   _cfgRooms() {
-    return this._settings?.rooms || {};
+    return (this._areaMode() ? this._settings?.area_rooms : this._settings?.rooms) || {};
   }
 
   // ---- render ---------------------------------------------------------
@@ -1849,6 +1902,14 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _ddPick(key, value) {
     if (key === "hx-cmp" || key === "ax-cmp") this._xv(key.slice(0, 2)).cmp = value;
+    if ((key.startsWith("rs:") || key.startsWith("rf:")) && this._draft) {
+      const area = key.slice(3);
+      this._draft.area_rules ??= {};
+      const was = this._draft.area_rules[area] || {};
+      this._draft.area_rules[area] = key[1] === "s" ? { mode: "sensor", sensor: value, target: was.target ?? 21 } : { mode: "follow", follow_area: value };
+      this._areasTouched = true;
+      if (this._fieldErr?.field?.startsWith(`area_rules.${area}.`)) this._fieldErr = null;
+    }
     this._render();
   }
 
@@ -1897,10 +1958,10 @@ class UnderfloorHeatingPage extends HTMLElement {
   }
 
   /** A custom dropdown, as Room Thermostat's. Options are [value, label]. */
-  _dd(key, opts, value, { aria = "", right = false, disabled = false } = {}) {
+  _dd(key, opts, value, { aria = "", right = false, disabled = false, placeholder = "—", mono = false, field = "" } = {}) {
     const open = this._s.openDd === key && !disabled;
     const cur = opts.find(([v]) => v === value);
-    return `<div class="dd${open ? " open" : ""}${disabled ? " disabled" : ""}" data-act="noop"><button type="button" class="dd-btn" data-act="dd" data-v="${esc(key)}" aria-haspopup="listbox" aria-expanded="${open}" aria-label="${esc(aria)}"${disabled ? " disabled" : ""}>${esc(cur ? cur[1] : value ?? "—")}</button>${
+    return `<div class="dd${open ? " open" : ""}${disabled ? " disabled" : ""}" data-act="noop"${field ? ` data-field="${esc(field)}"` : ""}><button type="button" class="dd-btn${mono ? " mono" : ""}" data-act="dd" data-v="${esc(key)}" aria-haspopup="listbox" aria-expanded="${open}" aria-label="${esc(aria)}"${disabled ? " disabled" : ""}>${esc(cur ? cur[1] : value ?? placeholder)}</button>${
       open ? `<div class="dd-scrim" data-act="dd-close"></div><div class="dd-menu${right ? " right" : ""}" role="listbox" data-act="noop">${opts.map(([v, label]) =>
         `<div class="dd-opt${v === value ? " on" : ""}" role="option" aria-selected="${v === value}" data-act="dd-pick" data-v="${esc(key)}|${esc(v)}">${esc(label)}</div>`).join("")}</div>` : ""}</div>`;
   }
@@ -2006,12 +2067,12 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _clickMore(act, v, el) {
     const d = this._draft;
-    if (act === "revert") { this._root.activeElement?.blur(); this._draft = JSON.parse(JSON.stringify(this._settings)); this._error = null; this._fieldErr = null; Object.assign(this._s, { editLoop: null, pk: null, askConfirm: false, newRoom: false }); this._render(); }
+    if (act === "revert") { this._root.activeElement?.blur(); this._draft = this._freshDraft(); this._error = null; this._fieldErr = null; Object.assign(this._s, { editLoop: null, pk: null, askConfirm: false, acOpen: null }); this._render(); }
     else if (act === "save") this._save();
     else if (act === "vtype" && d) { const [n, t] = v.split(":"); if (n === "all") Object.values(d.loops).forEach((l) => { l.valve_type = t; }); else d.loops[n].valve_type = t; this._render(); }
     else if (act === "order" && d) {
-      const [rid, i, dir] = v.split(":");
-      const order = d.rooms[rid].order, a = Number(i), b = a + Number(dir);
+      const [key, rid, i, dir] = v.split("|");
+      const order = d[key][rid].order, a = Number(i), b = a + Number(dir);
       if (b >= 0 && b < order.length) [order[a], order[b]] = [order[b], order[a]];
       this._render();
     } else if (act === "toggle" && d) { const parts = v.split("."); let o = d; parts.slice(0, -1).forEach((p) => { o = o[p]; }); o[parts.at(-1)] = !o[parts.at(-1)]; this._render(); }
@@ -2021,17 +2082,13 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "pk-open") { this._s.pkq = ""; this._set({ pk: this._s.pk === v ? null : v }); }
     else if (act === "pk-pick" && d) { const [field, id] = v.split("|"); this._setPath(field, id); this._set({ pk: null, pkq: "" }); }
     else if (act === "pk-clear" && d) { this._setPath(v, null); this._set({ pk: null }); }
-    else if (act === "edit-loop") this._set({ editLoop: this._s.editLoop === Number(v) ? null : Number(v), pk: null, newRoom: false });
-    else if (act === "lchip" && d) { const [n, rid] = v.split("|"); const l = d.loops[n]; l.rooms = l.rooms.includes(rid) ? l.rooms.filter((r) => r !== rid) : [...l.rooms, rid]; this._render(); }
-    else if (act === "lroom-add" && d) {
-      const name = this._root.querySelector("#newroom")?.value.trim();
-      if (!name) return;
-      this._ws({ type: "underfloor_heating/setup/room_add", name }).then((room) => {
-        this._s.newRoom = false;
-        if (room) { d.rooms[room.id] = room; this._settings.rooms[room.id] = room; d.loops[v].rooms = [...d.loops[v].rooms, room.id]; }
-        this._render();
-      });
-    }
+    else if (act === "edit-loop") this._set({ editLoop: this._s.editLoop === Number(v) ? null : Number(v), pk: null, acOpen: null });
+    else if (act === "ac-pick" && d) { const i = v.lastIndexOf("|"); this._acPick(v.slice(0, i), v.slice(i + 1)); }
+    else if (act === "ac-rm" && d) { const i = v.lastIndexOf("|"); this._acRemove(v.slice(0, i), v.slice(i + 1)); }
+    else if (act === "ac-close") this._set({ acOpen: null, acq: "" });
+    else if (act === "arule" && d) { const i = v.lastIndexOf("|"); this._ruleMode(v.slice(0, i), v.slice(i + 1)); }
+    else if (act === "um-rm") { this._unmatched = (this._unmatched || []).filter((u) => u.id !== v); this._render(); }
+    else if (act === "ha-areas") { history.pushState(null, "", "/config/areas/dashboard"); window.dispatchEvent(new CustomEvent("location-changed")); }
     else if (act === "guide") this._openGuide(v);
     else if (act === "guide-done") { this._ws({ type: "underfloor_heating/setup/restore" }); this._s.guide = null; this._loadSettings().then(() => this._set({ setup: null, tab: "Settings" })); }
     else this._clickSetup(act, v, el);
@@ -2124,7 +2181,6 @@ class UnderfloorHeatingPage extends HTMLElement {
   _clickSetup(act, v, el) {
     if (act === "step") this._goStep(Number(v));
     else if (act === "next") this._goStep(Number(v), { finish: true });
-    else if (act === "room-new") this._set({ newRoom: true });
     else if (act === "measure") this._ws({ type: "underfloor_heating/setup/measure_start" }).then(() => this._set({ measuring: Date.now() / 1000 }));
     else if (act === "measure-done") this._ws({ type: "underfloor_heating/setup/measure_done" }).then(async (r) => { this._s.measuring = null; if (r) await this._loadSettings(); this._render(); });
     else if (act === "cal-loop") { this._s.calLoop = Number(v); if (this._s.calStarted) this._calibrateAt(this._s.cal || 0); else this._render(); }
@@ -2304,7 +2360,7 @@ class UnderfloorHeatingPage extends HTMLElement {
         : `<button class="btn sm primary" data-act="link" data-v="${domain}">Link</button>`}</span></div>`;
     };
     const fm = data.floor_minimum;
-    const mapped = Object.values(this._settings.loops).filter((l) => l.rooms.length);
+    const mapped = Object.values(this._settings.loops).filter((l) => l.rooms.length || (l.areas || []).length);
     const roomsText = mapped.length ? mapped.map((l) => `${fullName(l)}`).join(", ") : "Rooms";
     return `${this._head("Link other modules", "Underfloor heating works on its own. Linking lets the boiler and the rooms use what it knows. You can change this later in Settings.")}
       <section><div class="sl">Modules found</div><div class="band">
@@ -2316,6 +2372,10 @@ class UnderfloorHeatingPage extends HTMLElement {
     const el = e.target;
     if (el.dataset.hx) { this._hxInput(el, e); return; }
     if (el.dataset.pkSearch) { this._s.pkq = el.value; this._render(); return; }
+    if (el.dataset.ac) {
+      if (e.type === "input") { this._s.acOpen = el.dataset.ac; this._s.acq = el.value; this._s.acHi = 0; this._render(); }
+      return;
+    }
     if (!this._draft || !el.dataset.field) return;
     const parts = el.dataset.field.split(".");
     let o = this._draft;
@@ -2342,7 +2402,9 @@ class UnderfloorHeatingPage extends HTMLElement {
       const saved = await this._hass.callWS({ type: "underfloor_heating/settings/save", config: this._draft });
       this._settings = saved;
       this._draft = JSON.parse(JSON.stringify(saved));
+      this._sug = {}; this._unmatched = []; this._migrating = false;
       this._fieldErr = null;
+      this._loadAreas().then(() => this._render());
       this._savedAt = Date.now();
       setTimeout(() => this._render(), 3100);
       this._render();
@@ -2354,6 +2416,9 @@ class UnderfloorHeatingPage extends HTMLElement {
   _openFieldFor(field) {
     const m = /^loops\.(\d)\./.exec(field);
     if (m) this._s.editLoop = Number(m[1]);
+    const r = /^area_rules\.([^.]+)\./.exec(field);
+    const l = r && Object.values(this._draft?.loops || {}).find((x) => (x.areas || []).includes(r[1]));
+    if (l) this._s.editLoop = l.n;
   }
 
   _num(field, value, { scale = 1, step = 1, min = null, max = null, unit = "", aria = "", nullable = false } = {}) {
@@ -2418,6 +2483,10 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   async _openGuide(guide) {
     // A guide reads the saved configuration: save what is being edited first.
+    if (this._draft && this._migrating && !this._areasTouched) {
+      for (const [n, l] of Object.entries(this._draft.loops)) l.areas = [...(this._settings.loops[n]?.areas || [])];
+      this._draft.area_rules = JSON.parse(JSON.stringify(this._settings.area_rules || {}));
+    }
     if (this._draft && JSON.stringify(this._draft) !== JSON.stringify(this._settings)) {
       const saved = await this._ws({ type: "underfloor_heating/settings/save", config: this._draft });
       if (!saved) return;
@@ -2436,7 +2505,6 @@ class UnderfloorHeatingPage extends HTMLElement {
     const s = d.settings, liveLoops = Object.fromEntries((data?.loops || []).map((l) => [l.n, l]));
     const loops = Object.values(d.loops).sort((a, b) => a.n - b.n);
     const liveRooms = data ? Object.fromEntries(data.rooms.map((r) => [r.id, r])) : {};
-    const roomName = (rid) => d.rooms[rid]?.name || liveRooms[rid]?.name || rid;
     const sec = [];
 
     // Manifold
@@ -2458,36 +2526,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     sec.push(this._askSection(d, data));
 
     // Loops: one row each, Edit opens the loop's editor in place
-    const typeInfo = this._info("s-type", "Normally open or normally closed", "A normally open (NO) actuator lets water through when it has no power and needs power to close. A normally closed (NC) one is the reverse. After a power cut every normally open loop opens, which is safe because the mixing valve still limits the water. The page always shows the valve, not the relay.");
-    const allRooms = [...new Map([...(data?.rooms || []).map((r) => [r.id, r.name]), ...Object.values(d.rooms).map((r) => [r.id, r.name])]).entries()];
-    const rows = loops.map((l) => {
-      const live = liveLoops[l.n];
-      const vnow = live ? `${VALVE_PILL[live.valve]?.[0] || "Unknown"} · relay ${live.valve === "unknown" ? "?" : (live.valve === "open" || live.valve === "opening") === (l.valve_type === "nc") ? "on" : "off"}` : "—";
-      const editing = this._s.editLoop === l.n;
-      const row = `<div class="lsrow${editing ? " editing" : ""}"><span class="idx">${l.n}</span>
-        <div class="lname"><div class="nm">${esc(fullName(l))}</div><div class="small">${esc(l.rooms.map(roomName).join(" · ") || "Not assigned yet")}</div></div>
-        <span class="vcell small"><span class="badge">${l.valve_type === "nc" ? "NC" : "NO"}</span>${l.valve_type === "nc" ? "Normally closed" : "Normally open"}</span>
-        <span class="mono left">${esc(l.relay)}</span><span class="vcell small">${dropIcon(live?.valve)}${esc(vnow)}</span>
-        <button class="btn sm quiet" data-act="edit-loop" data-v="${l.n}" aria-expanded="${editing}">${editing ? "Close" : "Edit"}</button></div>`;
-      if (!editing) return row;
-      const rp = this._picker(`relay${l.n}`, `loops.${l.n}.relay`, l.relay, "relay");
-      const count = (rid) => loops.filter((x) => x.rooms.includes(rid)).length;
-      const chips = allRooms.map(([rid, name]) => {
-        const on = l.rooms.includes(rid), c = count(rid);
-        return `<button class="chip${on ? " on" : ""}" data-act="lchip" data-v="${l.n}|${esc(rid)}">${esc(name)}<span class="cnt">${c ? c + (c === 1 ? " loop" : " loops") : ""}</span></button>`;
-      }).join("");
-      const newRoom = this._s.newRoom ? `<span class="inpu"><input id="newroom" class="inp" type="text" placeholder="Room name" aria-label="New room name"><button class="btn sm primary" data-act="lroom-add" data-v="${l.n}">Add</button></span>`
-        : `<button class="chip add" data-act="room-new">+ New room</button>`;
-      return row + `<div class="leditor">
-        <div class="row tall formrow"><div class="form2">
-          <div><div class="lbl">Name</div>${this._text(`loops.${l.n}.name`, l.name, `Loop ${l.n} name`)}<div class="small">Shown everywhere as "${esc(fullName(l))}": on Now, in the history and in the logbook.</div></div>
-          <div><div class="lbl codeline">Valve type${typeInfo}</div><div class="seg" role="group">${[["no", "Normally open"], ["nc", "Normally closed"]].map(([k, label]) => `<button class="${l.valve_type === k ? "on" : ""}" data-act="vtype" data-v="${l.n}:${k}">${label}</button>`).join("")}</div><div class="small">Normally open valves draw power to close.</div></div></div></div>
-        <div class="row tall wrapsm"><div class="grow"><div>Relay</div><div class="mono left">${esc(l.relay)}</div></div>${rp.buttons}</div>${rp.panel}
-        <div class="row tall"><div class="grow"><div class="lbl">Heats</div><div class="chips" style="padding:8px 0">${chips}${newRoom}</div><div class="small">Pick every room the loop runs through. One loop can heat several rooms, and a room can have several loops.</div></div></div>
-        <div class="leditfoot"><span class="spacer"></span><button class="btn sm primary" data-act="edit-loop" data-v="${l.n}">Done</button></div></div>`;
-    }).join("");
-    sec.push(`<section><div class="sl">Loops <span class="est">— Edit changes a loop's name, valve and rooms</span></div><div class="band">
-      <div class="lshead"><span>#</span><span>Loop · rooms</span><span>Valve type</span><span>Relay</span><span>Valve now</span><span></span></div>${rows}</div></section>`);
+    sec.push(this._loopsSection(d, loops, liveLoops));
 
     const minInfo = this._info("s-min", "Minimum times", `Once a loop opens it stays open at least ${Math.round(s.min_open_s / 60)} min, and once it closes it stays closed at least ${Math.round(s.min_closed_s / 60)} min, even if the room crosses its target in between. A floor reacts over hours, so switching faster only wears the valves and the pump without changing comfort.`);
     sec.push(`<section><div class="sl codeline">Minimum times${minInfo} <span class="est">— for every loop</span></div><div class="band"><div class="row tall formrow"><div class="form2">
@@ -2495,8 +2534,9 @@ class UnderfloorHeatingPage extends HTMLElement {
       <div><div class="lbl">A loop stays closed at least</div>${this._num("settings.min_closed_s", s.min_closed_s, { scale: 60, step: 5, min: 0, max: 480, unit: "min", aria: "Minimum time closed" })}<div class="small">Keeps valves and the manifold pump from chattering around the target.</div></div></div></div></div></section>`);
 
     // Rooms with several loops, shared loops (unchanged behaviour)
-    sec.push(this._multiRoomsSection(d, data, liveLoops, liveRooms));
-    sec.push(this._sharedSection(d, data, liveLoops, liveRooms));
+    const { view, key: rk } = this._roomView(d);
+    sec.push(this._multiRoomsSection(view, data, liveLoops, liveRooms, rk));
+    sec.push(this._sharedSection(view, data, liveLoops, liveRooms));
 
     const guardInfo = this._info("s-guard", "Supply guard", `The mixing valve should keep floor water at ${s.mixing} °C. If it sticks, hot boiler water could reach the floor. Above the warning you get a Problems item; above the cut-off every loop closes until the supply cools again.`);
     sec.push(`<section><div class="sl codeline">Supply guard${guardInfo} <span class="est">— in case the mixing valve fails</span></div><div class="band"><div class="row tall formrow"><div class="form2">
@@ -2505,11 +2545,11 @@ class UnderfloorHeatingPage extends HTMLElement {
       <div class="row"><div class="grow small">Optional hardware backup: a floor maximum-temperature thermostat on the supply pipe, wired to the boiler's Burner-off contact, stops the burner even if Home Assistant is down. The boiler then shows S.39 (contact open) or F.86 (external safety cut-out).</div></div></div></section>`);
 
     // Open windows: a switch, then the delay and a window sensor per floor room
-    const floorRooms = Object.values(d.rooms).filter((r) => r.order.length);
+    const floorRooms = Object.values(view.rooms).filter((r) => r.order.length);
     const winRows = floorRooms.map((r) => {
       const st = r.window_sensor ? this._hass?.states?.[r.window_sensor] : null;
       const pill = !r.window_sensor ? "" : !st || ["unavailable", "unknown"].includes(st.state) ? `<span class="status warn">Unknown</span>` : st.state === "on" ? `<span class="status waiting">Open</span>` : `<span class="status offline">Closed</span>`;
-      const p = this._picker(`win-${r.id}`, `rooms.${r.id}.window_sensor`, r.window_sensor, "window", { clearable: true });
+      const p = this._picker(`win-${r.id}`, `${rk}.${r.id}.window_sensor`, r.window_sensor, "window", { clearable: true });
       return `<div class="row tall wrapsm"><div class="grow"><div>${esc(r.name)}</div><div class="mono left">${esc(r.window_sensor || "No window sensor")}</div></div><span class="col-pill">${pill}</span>${p.buttons}</div>${p.panel}`;
     }).join("");
     sec.push(`<section><div class="sl">Open windows</div><div class="band">
@@ -2520,9 +2560,9 @@ class UnderfloorHeatingPage extends HTMLElement {
     // Floor surface limit: off by default, needs a floor sensor
     const surfInfo = this._info("s-surf", "Floor surface limit", "The warmest the floor surface may get. SPC and vinyl usually allow about 27 °C, tile 29 °C. Supply and return temperatures can't tell how warm the surface is, so the limit needs a sensor in the floor: the loop closes at the limit and may open again 1 °C below it.");
     const surfRows = floorRooms.map((r) => {
-      const p = this._picker(`floor-${r.id}`, `rooms.${r.id}.floor_sensor`, r.floor_sensor, "temp", { clearable: true });
+      const p = this._picker(`floor-${r.id}`, `${rk}.${r.id}.floor_sensor`, r.floor_sensor, "temp", { clearable: true });
       return `<div class="floorrow"><div><div>${esc(r.name)}</div><div class="sub">${r.order.length > 1 ? "Loops " + r.order.join(", ") : "Loop " + r.order[0]}</div></div>
-        ${this._num(`rooms.${r.id}.surface_max`, r.surface_max, { step: 0.5, min: 20, max: 35, unit: "°C max", aria: `${r.name} maximum surface` })}
+        ${this._num(`${rk}.${r.id}.surface_max`, r.surface_max, { step: 0.5, min: 20, max: 35, unit: "°C max", aria: `${r.name} maximum surface` })}
         <div class="fsensor"><span class="mono">${esc(r.floor_sensor || "No floor sensor · not limited")}</span><span>${p.buttons}</span></div></div>${p.panel}`;
     }).join("");
     sec.push(`<section><div class="sl codeline">Floor surface limit${surfInfo} <span class="est">— optional, needs a floor sensor</span></div><div class="band">
@@ -2558,7 +2598,271 @@ class UnderfloorHeatingPage extends HTMLElement {
     return `<main>${sec.join("")}</main>`;
   }
 
-  _multiRoomsSection(d, data, liveLoops, liveRooms) {
+  // ---- Areas: what each loop heats, and who decides each area ------------------------------------
+  // Areas come from Home Assistant. An area in a Room Thermostat room is decided by that room; any
+  // other by its rule here. Until areas are saved the loops run on the old rooms, as before; the page
+  // then shows areas suggested from those rooms (dashed), saved only when the owner presses Save.
+
+  async _loadAreas() {
+    try {
+      this._areaInfo = await this._hass.callWS({ type: "underfloor_heating/areas" });
+    } catch (_e) {
+      this._areaInfo = null;
+    }
+  }
+
+  _areaMode() {
+    return Object.values(this._settings?.loops || {}).some((l) => (l.areas || []).length);
+  }
+
+  _freshDraft() {
+    const d = JSON.parse(JSON.stringify(this._settings));
+    d.area_rules ??= {};
+    d.area_rooms ??= {};
+    for (const l of Object.values(d.loops)) l.areas ??= [];
+    this._sug = {};
+    this._unmatched = [];
+    this._areasTouched = false;
+    const sug = this._areaInfo?.suggested;
+    if (sug && !this._areaMode()) {
+      for (const [n, list] of Object.entries(sug.loops || {})) {
+        if (d.loops[n] && list.length) { d.loops[n].areas = [...list]; this._sug[n] = new Set(list); }
+      }
+      for (const [a, r] of Object.entries(sug.rules || {})) d.area_rules[a] ??= { ...r };
+      this._unmatched = (sug.unmatched || []).map((u) => ({ ...u }));
+    }
+    this._migrating = !this._areaMode() && (Object.keys(this._sug).length > 0 || this._unmatched.length > 0);
+    return d;
+  }
+
+  _areaList() {
+    if (this._areaInfo?.areas) return this._areaInfo.areas;
+    return Object.values(this._hass?.areas || {}).map((a) => ({ id: a.area_id, name: a.name, room: null, sensors: [] }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  _areaById(id) {
+    return this._areaList().find((a) => a.id === id) || null;
+  }
+
+  _areaName(id) {
+    return this._areaById(id)?.name || this._hass?.areas?.[id]?.name || id;
+  }
+
+  _who(id) {
+    const room = this._areaById(id)?.room;
+    return room ? `Room Thermostat: ${room.name}` : "no thermostat room";
+  }
+
+  /** Who decides an area, as the server works it out: {kind, id, label}. */
+  _decOf(d, area, seen = []) {
+    const room = this._areaById(area)?.room;
+    if (room) return { kind: "rt", id: room.id, label: room.name };
+    const r = d.area_rules?.[area] || {};
+    if (r.mode === "sensor" && r.sensor) return { kind: "sensor", id: `area:${area}`, label: "own sensor" };
+    if (r.mode === "keep_warm") return { kind: "keep_warm", id: `area:${area}`, label: "kept warm all season" };
+    if (r.mode === "follow" && r.follow_area && r.follow_area !== area && !seen.includes(r.follow_area)) {
+      const t = this._decOf(d, r.follow_area, [...seen, area]);
+      return { kind: "follow", id: t.id, label: `follows ${this._areaName(r.follow_area)}` };
+    }
+    return { kind: "none", id: null, label: r.mode ? "not decided yet · set by hand" : "nothing decides it · set by hand" };
+  }
+
+  /** The rooms the floor sections edit: the old rooms, or once areas are saved, each decider's settings. */
+  _roomView(d) {
+    if (!this._areaMode()) return { view: d, key: "rooms" };
+    const rooms = d.area_rooms || {};
+    const loops = Object.fromEntries(Object.entries(d.loops).map(([n, l]) => [n, {
+      ...l, rooms: [...new Set((l.areas || []).map((a) => this._decOf(d, a).id).filter((id) => id && rooms[id]))],
+    }]));
+    return { view: { ...d, loops, rooms }, key: "area_rooms" };
+  }
+
+  _decidedBy(d, l, live) {
+    const groups = new Map();
+    for (const a of l.areas || []) {
+      const dec = this._decOf(d, a);
+      if (!groups.has(dec.label)) groups.set(dec.label, { dec, names: [] });
+      groups.get(dec.label).names.push(this._areaName(a));
+    }
+    if (!groups.size) {
+      const old = !this._areaMode() && live?.rooms?.length ? `until areas are saved: ${live.rooms.map((r) => r.name).join(", ")}` : "nothing · set by hand";
+      return `<div class="dlist"><span>${esc(old)}</span></div>`;
+    }
+    return `<div class="dlist">${[...groups.values()].map(({ dec, names }) =>
+      `<div><b>${esc(names.join(" + "))}</b> <span${dec.kind === "none" ? ' class="none"' : ""}>· ${esc(dec.label)}</span></div>`).join("")}</div>`;
+  }
+
+  _loopsSection(d, loops, liveLoops) {
+    const typeInfo = this._info("s-type", "Normally open or normally closed", "A normally open (NO) actuator lets water through when it has no power and needs power to close. A normally closed (NC) one is the reverse. After a power cut every normally open loop opens, which is safe because the mixing valve still limits the water. The page always shows the valve, not the relay.");
+    const migrating = this._migrating && !this._areaMode();
+    const was = this._areaInfo?.suggested?.was || {};
+    const rows = loops.map((l) => {
+      const live = liveLoops[l.n];
+      const editing = this._s.editLoop === l.n;
+      const areasText = (l.areas || []).map((a) => this._areaName(a)).join(", ") || "No area yet";
+      if (migrating && !editing) {
+        const before = was[String(l.n)] || [];
+        return `<div class="exrow"><div class="lname"><div class="nm">${esc(fullName(l))}</div><div class="small">${before.length ? "was " + esc(before.map((n) => `“${n}”`).join(", ")) : "no room before"}</div></div>
+          ${this._ac(`loop:${l.n}`, l.areas || [], { sug: this._sug[String(l.n)], aria: `Areas loop ${l.n} heats` })}
+          <button class="btn sm quiet" data-act="edit-loop" data-v="${l.n}" aria-expanded="false">Edit</button></div>`;
+      }
+      const vnow = live ? `${VALVE_PILL[live.valve]?.[0] || "Unknown"} · relay ${live.valve === "unknown" ? "?" : (live.valve === "open" || live.valve === "opening") === (l.valve_type === "nc") ? "on" : "off"}` : "—";
+      const row = `<div class="lsrow ar${editing ? " editing" : ""}"><span class="idx">${l.n}</span>
+        <div class="lname"><div class="nm">${esc(fullName(l))}</div><div class="small">${esc(areasText)}</div></div>
+        ${this._decidedBy(d, l, live)}
+        <span class="vcell small">${dropIcon(live?.valve)}${esc(vnow)}</span>
+        <button class="btn sm quiet" data-act="edit-loop" data-v="${l.n}" aria-expanded="${editing}">${editing ? "Close" : "Edit"}</button></div>`;
+      if (!editing) return row;
+      const rp = this._picker(`relay${l.n}`, `loops.${l.n}.relay`, l.relay, "relay");
+      const rules = (l.areas || []).filter((a) => !this._areaById(a)?.room).map((a) => this._ruleRow(d, a)).join("");
+      const err = this._fieldErrFor(`loops.${l.n}.areas`);
+      return row + `<div class="leditor">
+        <div class="row tall formrow"><div class="form2">
+          <div><div class="lbl">Name</div>${this._text(`loops.${l.n}.name`, l.name, `Loop ${l.n} name`)}<div class="small">Shown everywhere as "${esc(fullName(l))}": on Now, in the history and in the logbook.</div></div>
+          <div><div class="lbl codeline">Valve type${typeInfo}</div><div class="seg" role="group">${[["no", "Normally open"], ["nc", "Normally closed"]].map(([k, label]) => `<button class="${l.valve_type === k ? "on" : ""}" data-act="vtype" data-v="${l.n}:${k}">${label}</button>`).join("")}</div><div class="small">Normally open valves draw power to close.</div></div></div></div>
+        <div class="row tall wrapsm"><div class="grow"><div>Relay</div><div class="mono left">${esc(l.relay)}</div></div>${rp.buttons}</div>${rp.panel}
+        <div class="fieldblock" data-field="loops.${l.n}.areas"><span class="fl">Heats</span>
+          ${this._ac(`loop:${l.n}`, l.areas || [], { sug: this._sug?.[String(l.n)], aria: "Areas this loop heats" })}${ferrHtml(err)}
+          <span class="hint">Areas come from Home Assistant. <button class="lnk quiet" data-act="ha-areas">Missing one? Add it in Home Assistant.</button></span></div>
+        ${rules}
+        <div class="leditfoot"><span class="spacer"></span><button class="btn sm primary" data-act="edit-loop" data-v="${l.n}">Done</button></div></div>`;
+    }).join("");
+    const unmatched = migrating ? (this._unmatched || []).map((u) => `<div class="exrow warnrow"><div class="lname"><div class="nm">“${esc(u.name)}”</div><div class="small">old room · ${u.loops.length ? (u.loops.length === 1 ? "loop " : "loops ") + u.loops.join(", ") : "on no loop"}</div></div>
+      ${this._ac(`um:${u.id}`, [], { ph: "no area · pick one or remove", aria: `Area for ${u.name}`, showWho: false })}
+      <button class="btn sm dangerq" data-act="um-rm" data-v="${esc(u.id)}">Remove</button></div>`).join("") : "";
+    const head = migrating ? "" : `<div class="lshead ar"><span>#</span><span>Loop · areas</span><span>Decided by</span><span>Valve now</span><span></span></div>`;
+    const est = migrating ? "— areas suggested from your old room names · check them and press Save" : "— tap Edit to change a loop's name, valve, areas and flow";
+    return `<section><div class="sl">Loops <span class="est">${est}</span></div><div class="band">${head}${rows}${unmatched}</div></section>`;
+  }
+
+  _ruleRow(d, a) {
+    const name = this._areaName(a), r = d.area_rules?.[a] || {};
+    const modes = [["sensor", "Its own sensor"], ["follow", "Follow another area"], ["keep_warm", "Keep warm all season"]];
+    const seg = `<div class="seg sm" role="group" aria-label="How ${esc(name)} is decided" data-field="area_rules.${esc(a)}.mode">${modes.map(([k, label]) =>
+      `<button type="button" class="${r.mode === k ? "on" : ""}" aria-pressed="${r.mode === k}" data-act="arule" data-v="${esc(a)}|${k}">${label}</button>`).join("")}</div>`;
+    let dd = "", field = `area_rules.${a}.mode`;
+    if (r.mode === "sensor") {
+      field = `area_rules.${a}.sensor`;
+      const mine = this._areaById(a)?.sensors || [];
+      const others = Object.values(this._hass?.states || {}).filter((st) => this._fits(st, "temp") && !mine.includes(st.entity_id))
+        .map((st) => st.entity_id).sort();
+      const opts = [...mine, ...others, ...(r.sensor && !mine.includes(r.sensor) && !others.includes(r.sensor) ? [r.sensor] : [])].map((id) => [id, id]);
+      dd = this._dd(`rs:${a}`, opts, r.sensor || null, { aria: `Sensor for ${name}`, mono: true, field,
+        placeholder: mine.length ? "Choose a sensor" : `No sensor in ${name} · choose one` })
+        + this._num(`area_rules.${a}.target`, r.target ?? 21, { step: 0.5, min: 10, max: 30, unit: "°C target", aria: `${name} target` });
+    } else if (r.mode === "follow") {
+      field = `area_rules.${a}.follow_area`;
+      const opts = this._areaList().filter((x) => x.id !== a).map((x) => [x.id, x.name]);
+      dd = this._dd(`rf:${a}`, opts, r.follow_area || null, { aria: "Area to follow", placeholder: "Choose an area", field });
+    }
+    const note = !r.mode ? `<span class="small">Not decided yet: the loop stays as you set it.</span>`
+      : r.mode === "sensor" ? `<span class="small">The loop opens when this area is below its target.</span>` : "";
+    return `<div class="dec"><span class="dec-l">How is ${esc(name)} decided?</span>${seg}${dd}${note}${ferrHtml(this._fieldErrFor(field))}</div>`;
+  }
+
+  _ruleMode(a, mode) {
+    const d = this._draft;
+    d.area_rules ??= {};
+    const r = d.area_rules[a] || {};
+    if (mode === "sensor") d.area_rules[a] = { mode, sensor: r.sensor || this._areaById(a)?.sensors?.[0] || null, target: r.target ?? 21 };
+    else if (mode === "follow") d.area_rules[a] = { mode, follow_area: r.follow_area || null };
+    else d.area_rules[a] = { mode };
+    this._areasTouched = true;
+    if (this._fieldErr?.field?.startsWith(`area_rules.${a}.`)) this._fieldErr = null;
+    this._render();
+  }
+
+  // The areas autocomplete: tokens, then typing filters Home Assistant's areas in a dropdown.
+  _acSel(key) {
+    return key.startsWith("loop:") ? this._draft?.loops?.[key.slice(5)]?.areas || [] : [];
+  }
+
+  _acOpts(key) {
+    const sel = this._acSel(key), q = (this._s.acq || "").trim().toLowerCase();
+    return this._areaList().filter((a) => !sel.includes(a.id) && (!q || a.name.toLowerCase().includes(q)));
+  }
+
+  _ac(key, sel, { sug = null, ph = "Type to find an area…", aria = "", showWho = true } = {}) {
+    const open = this._s.acOpen === key;
+    const q = open ? this._s.acq || "" : "";
+    const toks = sel.map((a) => {
+      const name = this._areaName(a), s = !!sug?.has(a);
+      return `<span class="tok${s ? " sug" : ""}"><span class="tt"><span class="tn">${esc(name)}${s ? '<span class="sugtag"> · suggested</span>' : ""}</span>${
+        showWho ? `<span class="tw">${esc(this._who(a))}</span>` : ""}</span><button type="button" class="tx" data-act="ac-rm" data-v="${esc(key)}|${esc(a)}" aria-label="Remove ${esc(name)}">×</button></span>`;
+    }).join("");
+    let menu = "";
+    if (open) {
+      const opts = this._acOpts(key), hi = Math.min(this._s.acHi || 0, Math.max(opts.length - 1, 0));
+      const mark = (name) => {
+        const i = q ? name.toLowerCase().indexOf(q.trim().toLowerCase()) : -1;
+        return i < 0 ? esc(name) : `${esc(name.slice(0, i))}<b>${esc(name.slice(i, i + q.trim().length))}</b>${esc(name.slice(i + q.trim().length))}`;
+      };
+      menu = `<div class="dd-scrim" data-act="ac-close"></div><div class="ac-menu" role="listbox">${opts.length ? opts.map((o, i) =>
+        `<button type="button" class="ac-opt${i === hi ? " hi" : ""}" role="option" aria-selected="${i === hi}" data-act="ac-pick" data-v="${esc(key)}|${esc(o.id)}"><span>${mark(o.name)}</span><span class="meta">${showWho ? esc(this._who(o.id)) : ""}</span></button>`).join("")
+        : `<div class="ac-none">${q ? `No area called “${esc(q)}”.` : "Every area is picked already."}</div>`}<div class="ac-foot">Areas come from Home Assistant. Missing one? Add it in Home Assistant.</div></div>`;
+    }
+    return `<div class="ac${open ? " open" : ""}"><div class="ac-box">${toks}<input type="text" data-ac="${esc(key)}" value="${esc(q)}" placeholder="${esc(sel.length ? "Add an area…" : ph)}" aria-label="${esc(aria)}" aria-expanded="${open}" autocomplete="off"></div>${menu}</div>`;
+  }
+
+  _acFocus(key) {
+    requestAnimationFrame(() => this._root.querySelector(`[data-ac="${CSS.escape(key)}"]`)?.focus());
+  }
+
+  _acPick(key, id) {
+    const d = this._draft;
+    if (key.startsWith("loop:")) {
+      const n = key.slice(5), l = d.loops[n];
+      if (!l.areas.includes(id)) l.areas = [...l.areas, id];
+      delete this._sug[n];
+      if (this._fieldErr?.field === `loops.${n}.areas`) this._fieldErr = null;
+    } else if (key.startsWith("um:")) {
+      const u = (this._unmatched || []).find((x) => x.id === key.slice(3));
+      for (const n of u?.loops || []) {
+        const l = d.loops[String(n)];
+        if (l && !l.areas.includes(id)) l.areas = [...l.areas, id];
+        delete this._sug[String(n)];
+      }
+      this._unmatched = (this._unmatched || []).filter((x) => x !== u);
+      this._s.acOpen = null;
+    }
+    this._areasTouched = true;
+    this._s.acq = "";
+    this._s.acHi = 0;
+    this._render();
+    if (this._s.acOpen === key) this._acFocus(key);
+  }
+
+  _acRemove(key, id) {
+    if (!key.startsWith("loop:")) return;
+    const n = key.slice(5), l = this._draft.loops[n];
+    l.areas = l.areas.filter((a) => a !== id);
+    delete this._sug[n];
+    this._areasTouched = true;
+    this._render();
+  }
+
+  _acKey(e) {
+    const key = e.target?.dataset?.ac;
+    if (!key) return;
+    const opts = this._acOpts(key);
+    if (e.key === "Escape") { e.preventDefault(); this._set({ acOpen: null, acq: "" }); e.target.blur(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      this._s.acOpen = key;
+      this._s.acHi = Math.max(0, Math.min(opts.length - 1, (this._s.acHi || 0) + (e.key === "ArrowDown" ? 1 : -1)));
+      this._render();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const o = opts[Math.min(this._s.acHi || 0, opts.length - 1)];
+      if (o) this._acPick(key, o.id);
+    } else if (e.key === "Backspace" && !e.target.value) {
+      const sel = this._acSel(key);
+      if (sel.length) this._acRemove(key, sel.at(-1));
+    }
+  }
+
+  _multiRoomsSection(d, data, liveLoops, liveRooms, rk = "rooms") {
     const s = d.settings, rooms = liveRooms, loops = Object.values(d.loops).sort((a, b) => a.n - b.n);
     const sec = [];
     const multi = Object.values(d.rooms).filter((r) => r.order.length > 1);
@@ -2571,8 +2875,8 @@ class UnderfloorHeatingPage extends HTMLElement {
         return `<div class="band"><div class="row tall"><span class="lidx idx">${Math.min(...r.order)}–${Math.max(...r.order)}</span><div class="grow"><div>${esc(r.name)}</div><div class="sub">${openNow} of ${r.order.length} open now</div></div><span>${live ? this._roomCell(live) : ""}</span></div>
           <div class="row"><div class="grow small codeline">Loop order${orderInfo}</div></div>
           ${r.order.map((n, i) => `<div class="orow"><span class="idx">${i + 1}</span><div>${esc(fullName(d.loops[String(n)]))}<span class="role${i < r.most_open ? " lead" : ""}">${i < r.most_open ? "Leading" : "Standby"}</span></div>
-            <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="${r.id}:${i}:-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="${r.id}:${i}:1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
-          <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`rooms.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
+            <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="${rk}|${esc(r.id)}|${i}|-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="${rk}|${esc(r.id)}|${i}|1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
+          <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`${rk}.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
             <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, min: 0.1, max: 5, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, min: 0.5, max: 12, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>
           <div class="row"><div class="grow"><div class="codeline">Rotate leading loops daily${rotInfo}</div><div class="sub">${s.rotate ? "On: the order shifts by one each night." : "Off by default. The same loops lead every day."}</div></div>${this._tog("settings.rotate", s.rotate, "Rotate leading loops daily")}</div></div>`;
       }).join("")}</section>`);
@@ -2590,7 +2894,7 @@ class UnderfloorHeatingPage extends HTMLElement {
         const sh = d.shared[String(l.n)] || { roles: "automatic", margin: 1.5 };
         const live = data?.shared?.[String(l.n)];
         const roomRows = l.rooms.map((rid) => {
-          const r = rooms[rid] || { name: rid };
+          const r = rooms[rid] || { name: d.rooms[rid]?.name || rid };
           const role = live?.opener === rid ? ["Opens", "status open"] : live?.closer === rid ? ["Closes", "status waiting"] : null;
           return `<div class="srow"><span></span><div>${esc(r.name)}</div><span class="val">${r.temperature != null ? this._roomCell(r) : '<span class="small">no sensor</span>'}</span><span class="rolec">${role ? `<span class="${role[1]}">${role[0]}</span>` : "—"}</span></div>`;
         }).join("");
@@ -2627,7 +2931,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const spans = (n) => h.timeline[String(n)] || [];
     const isOpen = (sp, t) => (sp || []).some(([a, b]) => t >= a && t < b);
     const hours = (sp, w) => (sp || []).reduce((s, [a, b]) => s + Math.max(0, Math.min(b, w.t1) - Math.max(a, w.t0)), 0) / 3600;
-    const rooms = Object.values(cfg.rooms || {}).filter((r) => r.order.length > 1);
+    const rooms = Object.values(this._cfgRooms()).filter((r) => r.order.length > 1);
     const inGroup = new Set(rooms.flatMap((r) => r.order));
     const groups = rooms.map((r) => [`${r.name} · up to ${r.most_open} at once`, r.order.map((n) => cfg.loops[String(n)]).filter(Boolean)]);
     const rest = loops.filter((l) => !inGroup.has(l.n));

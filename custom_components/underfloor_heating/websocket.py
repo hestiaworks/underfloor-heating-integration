@@ -11,13 +11,25 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MIN_VERSIONS, MODULE_NAMES, SIGNAL_UPDATE
+from .areas import AreaInvalid, check as check_areas, settle as settle_areas, suggest
 from .history import chart_for_period, local_range
-from .model import Config, Room, Settings, Shared, calibrated, default_surface, fixed_ask, floor_minimum, shared_loops
+from .model import (
+    Config,
+    Room,
+    Settings,
+    Shared,
+    area_mode,
+    calibrated,
+    default_surface,
+    fixed_ask,
+    floor_minimum,
+    shared_loops,
+)
 from .rooms import shared_wants
 from .services import own_version, unlink
 from .store import Link
@@ -44,7 +56,7 @@ def _by_unique_suffix(hass: HomeAssistant, platform: str, suffix: str):
     return None
 
 
-def room_info(hass: HomeAssistant, cfg: Config, linked: bool) -> dict[str, dict]:
+def room_info(hass: HomeAssistant, cfg: Config, linked: bool, targets: dict[str, float] | None = None) -> dict[str, dict]:
     """Every room the module can map: Room Thermostat's (while linked) and its own."""
     out: dict[str, dict] = {}
     if linked:
@@ -66,7 +78,7 @@ def room_info(hass: HomeAssistant, cfg: Config, linked: bool) -> dict[str, dict]
             continue
         out[rid] = {"id": rid, "name": room.name, "source": room.source, "sensor": room.sensor,
                     "temperature": _float(hass.states.get(room.sensor)) if room.sensor else None,
-                    "target": None, "action": None, "surface_max": room.surface_max,
+                    "target": (targets or {}).get(rid), "action": None, "surface_max": room.surface_max,
                     "floor_sensor": room.floor_sensor}
     return out
 
@@ -88,10 +100,12 @@ def ask_payload(store, c) -> dict[str, Any]:
 def now_payload(hass: HomeAssistant) -> dict[str, Any]:
     runtime = _runtime(hass)
     store, c = runtime.store, runtime.coordinator
-    cfg, s = store.config, store.config.settings
+    built = c.built()
+    cfg, s = built.config, store.config.settings
+    names = c.area_names()
     now = dt_util.utcnow().timestamp()
     rt_linked = "room_thermostat" in store.links
-    rooms = room_info(hass, cfg, rt_linked)
+    rooms = room_info(hass, cfg, rt_linked, built.targets)
     flows, shares = c.flows(), c.shares()
     shared = {}
     for n in shared_loops(cfg):
@@ -110,6 +124,7 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
         loops.append({
             "n": n, "name": loop.name, "valve_type": loop.valve_type, "relay": loop.relay,
             "rooms": [{**rooms.get(r, {"id": r, "name": r}), "role": role.get(r)} for r in loop.rooms],
+            "areas": [{"id": a, "name": names.get(a, a), "decided_by": d.payload()} for a, d in built.areas.get(n, [])],
             "valve": c.valves.get(n, "unknown"), "wanted": None if v is None else v.open,
             "reason": None if v is None else v.reason, "rule": None if v is None else v.rule,
             "mode": st.mode if st else "manual", "hold": st.hold if st else None,
@@ -135,7 +150,7 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
         "pump": {"plug": s.pump_plug, "on": c.pump_on, "speed": s.pump_speed, "start_s": s.pump_start_s,
                  "power_on": c._plug_power_on()},
         "problems": [asdict(p) for p in c.problems],
-        "loops": loops, "shared": shared, "rooms": list(rooms.values()),
+        "loops": loops, "shared": shared, "rooms": list(rooms.values()), "area_mode": area_mode(store.config),
         "boiler": boiler,
         "floor_minimum": {"flow": c.asked_flow(), "sent": c.request_at is not None},
         "ask": ask_payload(store, c),
@@ -382,6 +397,12 @@ def _validate(raw: dict) -> Config:
         _entity(room.floor_sensor, f"{room.name}'s floor sensor", "rooms", rid, "floor_sensor", optional=True)
         _entity(room.sensor, f"{room.name}'s sensor", "rooms", rid, "sensor", optional=True)
         _entity(room.window_sensor, f"{room.name}'s window sensor", "rooms", rid, "window_sensor", optional=True)
+    for rid, room in cfg.area_rooms.items():
+        _entity(room.floor_sensor, f"{room.name}'s floor sensor", "area_rooms", rid, "floor_sensor", optional=True)
+        _entity(room.window_sensor, f"{room.name}'s window sensor", "area_rooms", rid, "window_sensor", optional=True)
+    for n, loop in cfg.loops.items():
+        if not isinstance(loop.areas, list) or not all(isinstance(a, str) for a in loop.areas):
+            raise _bad(f"{loop.name}: areas must be a list of area ids", "loops", n, "areas")
     if s.ask_mode not in ("auto", "fixed"):
         raise _bad("How to decide must be Automatic or Fixed", "settings", "ask_mode")
     if isinstance(s.ask_days, bool) or not isinstance(s.ask_days, int) or not 1 <= s.ask_days <= 10:
@@ -400,9 +421,10 @@ def _validate(raw: dict) -> Config:
     for field in ("min_open_s", "min_closed_s", "pump_start_s", "pump_stop_s"):
         if getattr(s, field) < 0:
             raise _bad("Times cannot be negative", "settings", field)
-    for rid, room in cfg.rooms.items():
-        if room.order and not 1 <= room.most_open <= len(room.order):
-            raise _bad(f"{room.name}: most loops open at once must be between 1 and {len(room.order)}", "rooms", rid, "most_open")
+    for key, table in (("rooms", cfg.rooms), ("area_rooms", cfg.area_rooms)):
+        for rid, room in table.items():
+            if room.order and not 1 <= room.most_open <= len(room.order):
+                raise _bad(f"{room.name}: most loops open at once must be between 1 and {len(room.order)}", key, rid, "most_open")
     for n, loop in cfg.loops.items():
         if loop.valve_type not in ("no", "nc"):
             raise _bad(f"{loop.name}: valve type must be normally open or normally closed", "loops", n, "valve_type")
@@ -433,6 +455,59 @@ def normalize_rooms(cfg: Config, known: dict[str, dict]) -> Config:
         rooms[rid] = replace(room, order=order, most_open=min(max(room.most_open, 1), max(len(order), 1)))
     shared = {m: cfg.shared.get(m) or Shared(m) for m, loop in cfg.loops.items() if len(loop.rooms) >= 2}
     return replace(cfg, rooms=rooms, shared=shared)
+
+
+def save_areas_or_rooms(hass: HomeAssistant, cfg: Config) -> Config:
+    """With areas: check them and store each decider's floor settings; the old rooms are kept as they
+    came, unused, so going back a release still finds them. Without: the old rooms, as before."""
+    runtime = _runtime(hass)
+    c = runtime.coordinator
+    if not area_mode(cfg):
+        return normalize_rooms(cfg, room_info(hass, runtime.store.config, "room_thermostat" in runtime.store.links))
+    names, rt_rooms = c.area_names(), c.rt_rooms()
+    try:
+        cfg = check_areas(cfg, names, rt_rooms)
+    except AreaInvalid as err:
+        raise _bad(err.message, *err.path) from err
+    return settle_areas(cfg, cfg, rt_rooms, names, sensor_areas(hass))
+
+
+def sensor_areas(hass: HomeAssistant) -> dict[str, str]:
+    """Temperature sensors and the area each is in (its own, or its device's)."""
+    ents, devs = er.async_get(hass), dr.async_get(hass)
+    out: dict[str, str] = {}
+    for state in hass.states.async_all("sensor"):
+        if state.attributes.get("device_class") != "temperature":
+            continue
+        entry = ents.async_get(state.entity_id)
+        if entry is None:
+            continue
+        area = entry.area_id
+        if area is None and entry.device_id and (dev := devs.async_get(entry.device_id)) is not None:
+            area = dev.area_id
+        if area:
+            out[state.entity_id] = area
+    return out
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/areas"})
+@callback
+def ws_areas(hass, connection, msg) -> None:
+    """Home Assistant's areas, the Room Thermostat room of each, its temperature sensors and, until
+    areas are saved, the areas suggested from the old rooms."""
+    runtime = _runtime(hass)
+    c, cfg = runtime.coordinator, runtime.store.config
+    names, rt_rooms, where = c.area_names(), c.rt_rooms(), sensor_areas(hass)
+    areas = []
+    for a in sorted(ar.async_get(hass).async_list_areas(), key=lambda x: x.name.lower()):
+        room = next((r for r in rt_rooms if a.id in r.areas), None)
+        areas.append({"id": a.id, "name": a.name, "room": {"id": room.id, "name": room.name} if room else None,
+                      "sensors": sorted(e for e, area in where.items() if area == a.id)})
+    connection.send_result(msg["id"], {
+        "areas": areas,
+        "suggested": None if area_mode(cfg) else suggest(cfg, rt_rooms, names, where),
+    })
 
 
 @websocket_api.require_admin
@@ -505,8 +580,7 @@ async def _save_config(hass, cfg: Config) -> None:
 async def ws_settings_save(hass, connection, msg) -> None:
     runtime = _runtime(hass)
     try:
-        cfg = _validate(msg["config"])
-        cfg = normalize_rooms(cfg, room_info(hass, runtime.store.config, "room_thermostat" in runtime.store.links))
+        cfg = save_areas_or_rooms(hass, _validate(msg["config"]))
     except vol.Invalid as err:
         connection.send_error(msg["id"], *_refusal(err))
         return
@@ -748,7 +822,7 @@ async def ws_unlink(hass, connection, msg) -> None:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_subscribe, ws_history, ws_chart, ws_ask_check, ws_ask_chart, ws_settings_get, ws_settings_save, ws_loop_set, ws_all_auto,
+    for command in (ws_areas, ws_subscribe, ws_history, ws_chart, ws_ask_check, ws_ask_chart, ws_settings_get, ws_settings_save, ws_loop_set, ws_all_auto,
                     ws_isolate, ws_open_all, ws_restore, ws_pump, ws_finished, ws_finish, ws_measure_start, ws_measure_done, ws_room_add,
                     ws_map, ws_calibrate, ws_exercise, ws_pump_power_on, ws_link, ws_unlink):
         websocket_api.async_register_command(hass, command)
