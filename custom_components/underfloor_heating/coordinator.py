@@ -55,6 +55,7 @@ from .valves import ValveTrack, needs_resend, relay_means_open, relay_on, report
 
 _LOGGER = logging.getLogger(__name__)
 TICK = timedelta(seconds=60)
+RT_GONE_S = 60  # a Room Thermostat room missing this long, over two passes, while Room Thermostat runs: deleted
 SENSOR_STALE_S = 90 * 60  # an area's own sensor: a reading older than this is no reading
 OWN_REPORT_S = 15  # a relay report this soon after our own write of that state is ours
 OVERRIDE_S = 1800  # Setup gives the loops back 30 min after its last step
@@ -81,9 +82,10 @@ class UfhCoordinator:
         self.unknown_since: dict[int, float | None] = {}
         self.demands: dict[str, Demand] = store.demands  # kept across restarts
         self.verdicts: dict[int, Verdict] = {}
-        self.pass_demands: dict[str, Demand] = {}
+        self.pass_demands: dict[str, Demand] = {}  # every decider's demand in the last pass (areas included)
         self.last_built: Built | None = None
-        self._rt_gone: dict[str, int] = {}  # Room Thermostat room → passes its entity has had no state  # every decider's demand in the last pass (areas included)
+        # Room Thermostat room → (passes its entity has had no state, since when)
+        self._rt_gone: dict[str, tuple[int, float]] = {}
         self.valves: dict[int, str] = {}
         self.controllable: dict[int, bool] = {}
         self.problems: list[diagnostics.Problem] = []
@@ -203,10 +205,12 @@ class UfhCoordinator:
             elif rid in cache:
                 record, live = cache[rid], False
                 if state is None and loaded and counting:
-                    self._rt_gone[rid] = self._rt_gone.get(rid, 0) + 1
+                    passes, since = self._rt_gone.get(rid, (0, self._now()))
+                    self._rt_gone[rid] = (passes + 1, since)
                 elif state is not None or not loaded:
                     self._rt_gone.pop(rid, None)
-                if self._rt_gone.get(rid, 0) >= 2:
+                passes, since = self._rt_gone.get(rid, (0, None))
+                if passes >= 2 and since is not None and self._now() - since >= RT_GONE_S:
                     continue  # deleted: dropped from the cache below
             else:
                 continue
@@ -478,7 +482,8 @@ class UfhCoordinator:
             rid = next(r for r in cfg.loops[n].rooms if r in pending)
             src = built.follows.get(rid, rid)
             sensor = cfg.rooms[src].sensor if src in cfg.rooms else None
-            missing[n] = (sensor or "its area's sensor", store.sensor_seen.get(src))
+            missing[n] = (sensor or "its area's sensor", store.sensor_seen.get(src),
+                          store.loops[n].mode == "auto" and store.loops[n].hold is None)  # not set or held by hand
             if store.loops[n].mode == "auto":
                 wants[n] = None
         decide_ctl = {n: ctl[n] or (n in waiting and store.loops[n].mode == "auto") for n in cfg.loops}
@@ -508,12 +513,19 @@ class UfhCoordinator:
         self.problems = diagnostics.evaluate(
             now, cfg, self.supply, guard, self.valves, self.unknown_since, verdicts, store.loops, self.controllable, rt_linked,
             self._plug_power_on(), store.last_opened, self.override is not None)
-        for sensor, seen in sorted(set(missing.values()), key=lambda x: x[0]):
+        for sensor in sorted({m[0] for m in missing.values()}):
+            seen = next(m[1] for m in missing.values() if m[0] == sensor)
+            auto = any(m[2] for m in missing.values() if m[0] == sensor)
             gone = f" for {int((now - seen) // 3600)} h" if seen else ""
-            self.problems.append(diagnostics.Problem(
-                "sensor_missing", "warning", f"No reading from {sensor}{gone} · loop kept as it is",
-                "The area's own sensor has not reported for over 90 min, so its loop keeps its valve as it is. "
-                "The surface limit, the season, the window pause and the supply guard still apply."))
+            if auto:
+                self.problems.append(diagnostics.Problem(
+                    "sensor_missing", "warning", f"No reading from {sensor}{gone} · loop kept as it is",
+                    "The area's own sensor has not reported for over 90 min, so its loop keeps its valve as it is. "
+                    "The surface limit, the season, the window pause and the supply guard still apply."))
+            else:
+                self.problems.append(diagnostics.Problem(
+                    "sensor_missing", "warning", f"No reading from {sensor}{gone}",
+                    "The area's own sensor has not reported for over 90 min. Its loop is set by hand."))
         lost = lost_floor_sensors(store.config, built)
         if lost and s.surface_limit:
             self.problems.append(diagnostics.Problem(

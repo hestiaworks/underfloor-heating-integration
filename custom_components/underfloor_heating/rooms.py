@@ -135,11 +135,14 @@ def room_wants(cfg: Config, demands: dict[str, Demand], states: dict[str, RoomSt
             if room.id in done:
                 continue
             done.add(room.id)
-            w, st, why = _multi(cfg, room, d, new_states.get(room.id, RoomState()), now, today, raw)
+            # A shared loop is decided by its rooms together: it takes no place in this room's order.
+            own = [m for m in room.order if len(cfg.loops[m].rooms) < 2]
+            if not own:
+                continue
+            mine = replace(room, order=own, most_open=min(max(room.most_open, 1), len(own)))
+            w, st, why = _multi(cfg, mine, d, new_states.get(room.id, RoomState()), now, today, raw)
             new_states[room.id] = st
             for m, v in w.items():
-                if len(cfg.loops[m].rooms) >= 2:
-                    continue  # a shared loop is decided by its rooms together, never by one room's order
                 wants[m], reasons[m] = v, why
             continue
         if d is None:

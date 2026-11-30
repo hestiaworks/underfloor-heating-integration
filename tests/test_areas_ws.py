@@ -349,7 +349,7 @@ def rt_loaded(hass):
     MockConfigEntry(domain="room_thermostat", state=ConfigEntryState.LOADED).add_to_hass(hass)
 
 
-async def test_a_deleted_room_stops_deciding_after_two_passes(hass, house, ufh):
+async def test_a_deleted_room_stops_deciding_after_two_passes(hass, house, ufh, freezer):
     runtime = rt(hass, ufh)
     c = runtime.coordinator
     ids = areas(hass, "Kitchen")
@@ -363,6 +363,7 @@ async def test_a_deleted_room_stops_deciding_after_two_passes(hass, house, ufh):
     hass.states.async_remove(entity_id)  # Room Thermostat deleted the room; its registry entry stays
     await c.evaluate("test")
     assert c.built().config.loops[2].rooms == ["rt_living"]  # one pass: maybe a reload
+    freezer.tick(timedelta(seconds=61))
     await c.evaluate("test")
     assert "rt_living" not in runtime.store.rt_areas
     assert c.built().config.loops[2].rooms == [f"area:{ids['Kitchen']}"]  # its fallback rule decides now
@@ -467,3 +468,39 @@ async def test_most_open_must_be_a_whole_number(hass, ufh, hass_ws_client):
     conf = await ask(client, 1, "settings/get")
     conf["area_settings"] = {"x": {"order": [1, 2], "most_open": 1.5}}
     assert (await fails(client, 2, "settings/save", config=conf))["code"] == "invalid:area_settings.x.most_open"
+
+
+async def test_a_deleted_room_needs_a_minute_too(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Kitchen")
+    rt_loaded(hass)
+    entity_id = rt_room_floor(hass, runtime, "rt_living", "Living", [ids["Kitchen"]])
+    cfg = runtime.store.config
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 2: replace(cfg.loops[2], areas=[ids["Kitchen"]])})
+    await c.evaluate("test")
+    hass.states.async_remove(entity_id)
+    for _ in range(5):
+        await c.evaluate("test")  # many passes within seconds: not deleted yet
+    assert "rt_living" in runtime.store.rt_areas
+    freezer.tick(timedelta(seconds=61))
+    await c.evaluate("test")
+    assert "rt_living" not in runtime.store.rt_areas
+
+
+async def test_a_manual_loop_without_a_reading_gets_a_plain_problem(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    c = runtime.coordinator
+    ids = areas(hass, "Toilet")
+    hass.states.async_set("sensor.toilet_temp", "20.0", {"device_class": "temperature"})
+    cfg = runtime.store.config
+    rules = {ids["Toilet"]: {"mode": "sensor", "sensor": "sensor.toilet_temp", "target": 21.0}}
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 4: replace(cfg.loops[4], areas=[ids["Toilet"]])}, area_rules=rules)
+    c.config_changed()
+    await hass.async_block_till_done()
+    await c.set_loop(4, "closed")  # held by hand
+    hass.states.async_set("sensor.toilet_temp", "unavailable", {"device_class": "temperature"})
+    await advance(hass, freezer, 121)
+    p = next(p for p in c.problems if p.key == "sensor_missing")
+    assert p.title == "No reading from sensor.toilet_temp for 2 h" and "kept as it is" not in p.detail
+    assert "kept as it is" not in c.verdicts[4].reason

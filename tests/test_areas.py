@@ -423,3 +423,35 @@ def test_fallback_is_suggested_only_with_a_sensor():
     c = replace(c, loops={**c.loops, 2: replace(c.loops[2], rooms=["rt_living"])})
     s = suggest(c, [LIVING], NAMES, {"sensor.k": "kitchen"})
     assert s["rules"] == {"kitchen": {"mode": "sensor", "sensor": "sensor.k", "target": 21.0}}  # no keep warm for living_room
+
+
+# ---- final review -------------------------------------------------------------------------
+
+
+def _room_with_a_shared_loop(rotate=False):
+    c = default_config()
+    loops = {**c.loops, 1: replace(c.loops[1], rooms=["a", "b"]), 2: replace(c.loops[2], rooms=["a"])}
+    return replace(c, loops=loops, rooms={"a": Room("a", "A", "rt", order=[1, 2], most_open=1), "b": Room("b", "B", "rt", order=[1])},
+                   shared={1: Shared(1)}, settings=replace(c.settings, rotate=rotate))
+
+
+def test_a_shared_loop_takes_no_open_slot_of_a_room_with_several_loops():
+    demands = {"a": demand("a", 19.0, 21.0), "b": demand("b", 23.0, 21.0, on=False)}  # b over: shared loop 1 closes
+    w, _, _ = room_wants(_room_with_a_shared_loop(), demands, {}, T, "2026-11-30")
+    assert w[1] is False and w[2] is True  # the cold room still gets its own loop
+
+
+def test_a_shared_loop_takes_no_slot_with_daily_rotation():
+    demands = {"a": demand("a", 19.0, 21.0), "b": demand("b", 23.0, 21.0, on=False)}
+    states = {}
+    for day in ("2026-11-28", "2026-11-29", "2026-11-30"):
+        w, states, _ = room_wants(_room_with_a_shared_loop(rotate=True), demands, states, T, day)
+        assert w[2] is True and w[1] is False
+
+
+def test_lost_floor_sensors_count_the_old_rooms_still_in_use():
+    c = default_config()
+    c = replace(c, loops={**c.loops, 6: replace(c.loops[6], rooms=["bathroom"])},
+                rooms={"bathroom": Room("bathroom", "Bathroom", "local", floor_sensor="sensor.bf", order=[6])})
+    c = with_areas({4: ["toilet"]}, {"toilet": {"mode": "keep_warm"}}, base=c)
+    assert lost_floor_sensors(c, build(c, [], NAMES)) == []  # loop 6 still runs on its old room

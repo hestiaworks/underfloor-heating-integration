@@ -322,6 +322,7 @@ def lost_floor_sensors(cfg: Config, built: Built) -> list[str]:
     if not area_mode(cfg):
         return []
     used = {f.floor_sensor for f in built.floors.values() if f.floor_sensor}
+    used |= {sensor for floors in built.surfaces.values() for _name, sensor, _limit in floors}  # loops on old rooms
     return sorted({r.floor_sensor for r in cfg.rooms.values() if r.floor_sensor and r.floor_sensor not in used})
 
 
