@@ -601,7 +601,30 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .tbl td b{font-weight:600}
 .lname .tag{display:inline-block;margin-left:8px;padding:2px 6px;border-radius:2px;background:var(--wash);color:var(--accent-ink);font:600 10px/1.3 Barlow;letter-spacing:.1em;text-transform:uppercase}
 @container page (max-width:760px){.lrow .num,.lrow .rt{display:none}.lmeta{display:block;margin-top:4px}.lrow{grid-template-columns:28px minmax(0,1fr) auto}.lrow .act{grid-column:2 / -1}}
-
+/* 0.4.4: the Chart kit's toolbars, and the loop lanes with their names */
+/* the kit's readout tail is .bc-v.wrap; the settings layout's .wrap must not reach it */
+.bc-read .bc-v.wrap{display:inline;max-width:none;margin:0;padding:0;gap:0;grid-template-columns:none}
+.cdates{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cdates .inp{width:auto;min-width:0}
+.cmpw{display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;max-width:100%}
+.dd{flex:none;max-width:100%}
+.dd-btn{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.legend .lgk{display:inline-flex;align-items:center;gap:6px;align-self:center}
+.band > .chart + .legend{border-top:0}
+.small.note{padding:0 20px 14px}
+.ck.tlk{--pl:150px}
+.ck.tlk .ck-pt{margin-left:0}
+.ck.tlk .ck-lanes{margin-top:0}
+.ck.tlk .ck-lane .ln{padding-right:10px;text-overflow:ellipsis}
+.ck.tlk .ck-lane .ls{display:none}
+@container page (max-width:760px){
+ .cdates{flex-basis:100%}
+ .cdates .inp{flex:1 1 110px;width:auto}
+ .dd-opt{white-space:normal;height:auto;min-height:36px;padding-top:9px;padding-bottom:9px;line-height:1.3}
+ .ck.tlk{--pl:34px}
+ .ck.tlk .ck-lane .lf{display:none}
+ .ck.tlk .ck-lane .ls{display:inline}
+}
 `;
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -664,6 +687,38 @@ const fmtRange = (a, b) => {
   return `${dayMon(a)} – ${dayMon(b)}`;
 };
 const minIso = (a, b) => (a < b ? a : b);
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Thu 12 Nov" */
+const dayLabel = (d) => `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+/** "Thu 27 Nov 2025": with the year when it is not this one, for the moment compared with. */
+const dayLabelY = (d) => `${dayLabel(d)}${d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : ""}`;
+/** Epoch seconds of a wall-clock moment in a time zone (Home Assistant's), not the browser's. */
+const zoneFull = {};
+const zonedEpoch = (y, mo, d, h, tz) => {
+  const want = Date.UTC(y, mo - 1, d, h);
+  try {
+    const f = (zoneFull[tz || ""] ||= new Intl.DateTimeFormat("en-US", { timeZone: tz || undefined, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }));
+    let t = want;
+    // The zone's offset at that moment, found by asking what its clock says; twice covers a DST edge.
+    for (let i = 0; i < 3; i++) {
+      const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+      const wall = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute), Number(p.second));
+      if (!Number.isFinite(wall)) throw new Error("unreadable");
+      if (wall === want) break;
+      t += want - wall;
+    }
+    return t / 1000;
+  } catch (_e) {
+    return new Date(y, mo - 1, d, h).getTime() / 1000;
+  }
+};
+/** Today (or another moment) as YYYY-MM-DD in a time zone. */
+const isoDayIn = (d, tz) => {
+  try { return new Intl.DateTimeFormat("en-CA", { timeZone: tz || undefined, year: "numeric", month: "2-digit", day: "2-digit" }).format(d); } catch (_e) { return isoOf(d); }
+};
+/** A YYYY-MM-DD day at an hour in a time zone, in seconds. */
+const dayAt = (iso, hour, tz) => { const [y, m, d] = String(iso).split("-").map(Number); return zonedEpoch(y, m, d, hour, tz); };
 const maxIso = (a, b) => (a > b ? a : b);
 
 // Make `target`'s children look like `source`'s, touching only what differs.
@@ -726,33 +781,401 @@ const dur = (s) => (s >= 60 && s % 60 ? `${Math.floor(s / 60)} min ${Math.round(
 
 const CAL_ORDER = [1, 2, 3, 0]; // pump speed per calibration reading; 0 = pump off
 
+// =================================================================================================
+// Chart kit — one chart that behaves as the Boiler History chart does: ‹ − + › to move and zoom,
+// drag (and pinch) to move, Ctrl/⌘ + wheel to zoom, double-click to show everything, tap a column
+// to read every visible series (with "was" values when comparing), a crosshair, and legend chips
+// that switch series on and off. Self-contained, so it can be copied whole into the Boiler and
+// Underfloor heating pages: add CK_STYLES to the page's styles, make one `new ChartKit({ render })`,
+// send it the stack's pointer, wheel and dblclick events and every click whose data-act starts
+// with "ck-". A chart is drawn with `kit.html(key, config)`; what it shows (zoom, the moment being
+// read, hidden series) is kept per key in the kit, so a live update redraws without losing it.
+// =================================================================================================
+const CK_STYLES = `
+.ck{--pl:34px;--pr:0px;position:relative}
+.ck.dual{--pr:40px}
+.ck-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:10px}
+.ck-top > .small{flex:1 1 260px;min-width:0}
+.ck-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.seg.zoom button{min-width:36px;font-size:16px;padding:0 10px}
+.seg.zoom button:disabled{color:var(--disabled);cursor:default}
+.bc-read{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;min-height:40px;padding:8px 12px;background:var(--canvas);border:1px solid var(--line);margin-bottom:14px;font:400 13px/1.3 Barlow}
+.bc-t{font:500 13px/1 'Roboto Mono',monospace;color:var(--ink)}
+.bc-v{display:inline-flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap}
+.bc-v b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.bc-v .was{font-size:12px}
+.bc-v.wrap{white-space:normal;display:inline}
+.ck-stack{position:relative;touch-action:pan-y;cursor:grab;-webkit-user-select:none;user-select:none}
+.ck-stack.dragging{cursor:grabbing}
+.ck-pt{font:600 12px/1.3 Barlow;color:var(--muted);margin:14px 0 6px var(--pl)}
+.ck-pt:first-child{margin-top:0}
+.ck-pt .small{font-weight:400}
+.ck-p{position:relative;margin:0 var(--pr) 0 var(--pl)}
+.ck-p svg{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+.ck-y{position:absolute;left:calc(-1 * var(--pl));width:calc(var(--pl) - 6px);text-align:right;font:400 11px/1 Barlow;color:var(--muted);transform:translateY(-50%);white-space:nowrap}
+.ck-y.r{left:auto;right:calc(-1 * var(--pr));width:calc(var(--pr) - 6px);text-align:left}
+.ck-rl{position:absolute;left:calc(100% + 6px);transform:translateY(-50%);font:600 12px/1 Barlow;white-space:nowrap}
+.ck-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font:400 13px/1.45 Barlow;color:var(--muted)}
+.ck-lanes{display:flex;flex-direction:column;gap:6px;margin:12px var(--pr) 0 0}
+.ck-lane{display:grid;grid-template-columns:var(--pl) minmax(0,1fr);align-items:center}
+.ck-lane .ln{font:600 10px/1 Barlow;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);overflow:hidden;white-space:nowrap}
+.ck-lane svg{display:block;width:100%;height:12px;background:var(--raised)}
+.cx{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed var(--ink);opacity:.6;pointer-events:none;z-index:2}
+.csnap{position:absolute;top:0;bottom:0;left:var(--pl);right:var(--pr);display:flex;z-index:3}
+.csnap button{flex:1;min-width:0;border:0;background:transparent;padding:0;cursor:crosshair}
+.csnap button:hover{background:rgba(127,127,127,.08)}
+.csnap button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.ck-xax{position:relative;height:14px;margin:8px var(--pr) 0 var(--pl);font:400 11px/1 Barlow;color:var(--muted)}
+.ck-xax span{position:absolute;top:0;white-space:nowrap}
+.lg{display:inline-flex;align-items:center;gap:6px;background:none;border:1px solid var(--line);border-radius:2px;padding:4px 8px;color:var(--muted);font:400 12px/1 Barlow;cursor:pointer}
+.lg.off{opacity:.55;text-decoration:line-through}
+.lg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.lg-hint{align-self:center}
+.charthint{color:var(--muted);font:400 12px/1.4 Barlow;margin-left:auto;align-self:center}
+.sw.dash{background:none;border-top:2px dashed var(--c-set);height:0}
+.sw.odash{background:none;border-top:2px dashed var(--c-out);height:0}
+.sw.fdash{background:none;border-top:2px dashed var(--c-floor);height:0}
+@container page (max-width:760px){
+ .charthint{margin-left:0;flex-basis:100%}
+ .ck-xax span.alt{display:none}
+ .ck.slim{--pr:0px}
+ .ck.slim .ck-rl{display:none}
+}
+`;
+
+class ChartKit {
+  /** host: { render() } — the page redraws itself; the kit only keeps what each chart shows. */
+  constructor(host) {
+    this.host = host;
+    this.st = {};
+    this.cfg = {};
+    this.g = null;
+    this.moved = false;
+    this.dragEnd = 0;
+  }
+
+  static esc(v) {
+    return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  /** What one chart shows: span and offset from the end (seconds), the moment read, hidden series. */
+  state(key) {
+    return (this.st[key] ||= { span: null, off: 0, at: null, hidden: new Set() });
+  }
+
+  /** A new range: show all of it and read the default moment again. Hidden series stay hidden. */
+  reset(key) {
+    const s = this.state(key);
+    Object.assign(s, { span: null, off: 0, at: null });
+  }
+
+  _clamp(key) {
+    const s = this.state(key), c = this.cfg[key];
+    if (!c) return s;
+    const full = Math.max(1, c.end - c.start);
+    const min = Math.min(c.min || full, full);
+    let span = s.span == null ? full : Math.min(Math.max(s.span, min), full);
+    if (c.unit) span = Math.min(full, Math.max(c.unit, Math.round(span / c.unit) * c.unit));
+    s.span = span >= full ? null : span;
+    let off = Math.min(Math.max(s.off, 0), full - span);
+    if (c.unit) off = Math.round(off / c.unit) * c.unit;
+    s.off = Math.min(Math.max(off, 0), full - span);
+    return s;
+  }
+
+  /** The window being shown: t0…t1 and x(t) across a 1000-wide plot. */
+  win(key) {
+    const c = this.cfg[key];
+    const s = this._clamp(key);
+    const full = Math.max(1, c.end - c.start);
+    const span = s.span == null ? full : s.span;
+    const t1 = c.end - s.off, t0 = t1 - span;
+    return { t0, t1, span, full, off: s.off, hidden: s.hidden,
+      x: (t) => ((t - t0) / span) * 1000, f: (t) => (t - t0) / span,
+      atStart: s.off >= full - span - 0.5, atEnd: s.off <= 0.5 };
+  }
+
+  // ---- clicks: ck-nav (key:how), ck-pick (key:t), ck-series (key:id), ck-reset (key) ----------
+
+  click(act, v) {
+    const i = v.indexOf(":");
+    const key = i < 0 ? v : v.slice(0, i), arg = i < 0 ? "" : v.slice(i + 1);
+    if (!this.cfg[key]) return;
+    const s = this.state(key);
+    if (act === "ck-pick") {
+      // A drag ends on a column; that is not a tap.
+      if (Date.now() - this.dragEnd < 400) return;
+      s.at = Number(arg);
+    } else if (act === "ck-series") {
+      s.hidden.has(arg) ? s.hidden.delete(arg) : s.hidden.add(arg);
+    } else if (act === "ck-reset") {
+      this.reset(key);
+    } else if (act === "ck-nav") {
+      const w = this.win(key);
+      if (arg === "back") s.off = w.off + w.span / 2;
+      else if (arg === "fwd") s.off = w.off - w.span / 2;
+      else {
+        const span = arg === "in" ? w.span / 2 : w.span * 2;
+        // Zoom about the moment being read; with none, the right edge stays put.
+        const mid = s.at != null && s.at >= w.t0 && s.at <= w.t1 ? s.at : null;
+        s.span = span;
+        s.off = mid == null ? w.off : this.cfg[key].end - (mid + span / 2);
+      }
+    }
+    this._clamp(key);
+    this.host.render();
+  }
+
+  // ---- gestures --------------------------------------------------------------------------------
+
+  down(e) {
+    const stack = e.target.closest?.("[data-ck]");
+    if (!stack || !this.cfg[stack.dataset.ck]) return;
+    const key = stack.dataset.ck;
+    if (!this.g || this.g.key !== key) this.g = { key, pointers: new Map() };
+    const g = this.g;
+    g.pointers.set(e.pointerId, { x: e.clientX, x0: e.clientX });
+    for (const p of g.pointers.values()) p.x0 = p.x;
+    const w = this.win(key);
+    g.start = { span: w.span, off: w.off, width: stack.getBoundingClientRect().width || 1 };
+    if (g.pointers.size === 2) { const [p, q] = [...g.pointers.values()]; g.pinch0 = Math.abs(p.x - q.x) || 1; }
+    this.moved = false;
+  }
+
+  move(e) {
+    const g = this.g;
+    if (!g || !g.pointers.has(e.pointerId)) return;
+    g.pointers.get(e.pointerId).x = e.clientX;
+    const s = this.state(g.key);
+    if (g.pointers.size === 1) {
+      const dx = e.clientX - g.pointers.get(e.pointerId).x0;
+      if (Math.abs(dx) < 6 && !this.moved) return;
+      this.moved = true;
+      g.drag = true;
+      s.span = g.start.span;
+      s.off = g.start.off + (dx / g.start.width) * g.start.span; // drag right = back in time
+    } else if (g.pointers.size === 2 && g.pinch0) {
+      const [p, q] = [...g.pointers.values()];
+      this.moved = true;
+      g.drag = true;
+      s.span = g.start.span * (g.pinch0 / (Math.abs(p.x - q.x) || 1));
+    }
+    this._clamp(g.key);
+    this._frame ||= requestAnimationFrame(() => { this._frame = null; this.host.render(); });
+  }
+
+  up(e) {
+    const g = this.g;
+    if (!g) return;
+    g.pointers.delete(e.pointerId);
+    if (!g.pointers.size) {
+      const was = g.drag;
+      this.g = null;
+      if (was) { this.dragEnd = Date.now(); this.moved = false; this.host.render(); }
+    }
+  }
+
+  wheel(e) {
+    const stack = e.target.closest?.("[data-ck]");
+    if (!stack || !this.cfg[stack.dataset.ck] || !(e.ctrlKey || e.metaKey)) return; // plain scrolling scrolls the page
+    e.preventDefault();
+    const w = this.win(stack.dataset.ck);
+    this.state(stack.dataset.ck).span = w.span * (e.deltaY > 0 ? 1.25 : 1 / 1.25);
+    this._clamp(stack.dataset.ck);
+    this.host.render();
+  }
+
+  dbl(e) {
+    const stack = e.target.closest?.("[data-ck]");
+    if (!stack || !this.cfg[stack.dataset.ck]) return;
+    this.reset(stack.dataset.ck);
+    this.host.render();
+  }
+
+  // ---- helpers for the charts' own drawing -----------------------------------------------------
+
+  /** Evenly spaced values over start…end as [t, v] at each bucket's middle. */
+  static buckets(values, start, end) {
+    const n = (values || []).length;
+    const step = (end - start) / Math.max(1, n);
+    return (values || []).map((v, i) => [start + (i + 0.5) * step, typeof v === "number" && Number.isFinite(v) ? v : null]);
+  }
+
+  /** The point nearest t, within `within` seconds; null when there is none or it has no value. */
+  static at(points, t, within = Infinity) {
+    if (!points || !points.length) return null;
+    let lo = 0, hi = points.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (points[mid][0] < t) lo = mid + 1; else hi = mid; }
+    const cand = [points[lo], points[lo - 1]].filter(Boolean).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+    return cand && Math.abs(cand[0] - t) <= within ? cand : null;
+  }
+
+  /** Path data for the points inside the window (one either side), broken where nothing was recorded. */
+  static path(points, w, y) {
+    const out = [];
+    let open = false;
+    const n = (points || []).length;
+    for (let i = 0; i < n; i++) {
+      const [t, v] = points[i];
+      const next = points[i + 1], prev = points[i - 1];
+      if (t < w.t0 && !(next && next[0] >= w.t0)) continue;
+      if (t > w.t1 && !(prev && prev[0] <= w.t1)) continue;
+      if (v === null || v === undefined) { open = false; continue; }
+      out.push(`${open ? "L" : "M"}${w.x(t).toFixed(1)} ${y(v).toFixed(1)}`);
+      open = true;
+    }
+    return out.join(" ");
+  }
+
+  /** Values of the points inside the window. */
+  static seen(points, w) {
+    return (points || []).filter(([t, v]) => t >= w.t0 && t <= w.t1 && typeof v === "number").map(([, v]) => v);
+  }
+
+  /** Spans [a, b] as rects across the plot. */
+  static spans(spans, w, height, fill) {
+    return (spans || []).filter(([a, b]) => b > w.t0 && a < w.t1).map(([a, b]) => {
+      const x0 = Math.max(0, w.x(a)), x1 = Math.min(1000, w.x(b));
+      return `<rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${height}" fill="${fill}"></rect>`;
+    }).join("");
+  }
+
+  /** A tick ladder: lo…hi in `step`s, with y(v) for a plot `height` high. */
+  static scale(lo, hi, height, step) {
+    const y = (v) => height - ((v - lo) / Math.max(1e-9, hi - lo)) * height;
+    const ticks = [];
+    for (let v = hi; v >= lo - 1e-9; v -= step) ticks.push({ v: Math.round(v * 100) / 100, y: y(v), top: `${((y(v) / height) * 100).toFixed(2)}%` });
+    return { lo, hi, y, ticks };
+  }
+
+  static grid(ticks, extra = "") {
+    return ticks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"${extra}></line>`).join("");
+  }
+
+  static ylabs(ticks, fmt, right = false) {
+    return ticks.map((t) => `<div class="ck-y${right ? " r" : ""}" style="top:${t.top}">${ChartKit.esc(fmt(t.v))}</div>`).join("");
+  }
+
+  static two(n) { return String(n).padStart(2, "0"); }
+
+  /** Clock-aligned time labels for the window, as the Underfloor heating page's _clockAxis. */
+  static axis(w, { now = null } = {}) {
+    const D = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const hours = w.span / 3600;
+    const marks = [];
+    const d = new Date(w.t0 * 1000);
+    const hm = (x) => `${ChartKit.two(x.getHours())}:${ChartKit.two(x.getMinutes())}`;
+    if (hours <= 80) {
+      const every = hours <= 3 ? 0.5 : hours <= 8 ? 1 : hours <= 30 ? 3 : 12;
+      d.setMinutes(0, 0, 0);
+      for (let t = d.getTime() / 1000; t <= w.t1; t += 1800) {
+        const x = new Date(t * 1000), h = x.getHours() + x.getMinutes() / 60;
+        if (t < w.t0 || Math.abs(h / every - Math.round(h / every)) > 1e-6) continue;
+        marks.push([t, every >= 12 ? `${D[x.getDay()]} ${hm(x)}` : hm(x)]);
+      }
+    } else {
+      const days = w.span / 86400;
+      const every = days <= 10 ? 1 : days <= 20 ? 2 : days <= 45 ? 5 : days <= 100 ? 14 : 30;
+      d.setHours(12, 0, 0, 0);
+      const marksAll = [];
+      for (; d.getTime() / 1000 <= w.t1; d.setDate(d.getDate() + 1)) if (d.getTime() / 1000 >= w.t0) marksAll.push(new Date(d));
+      // Counted back from the latest day, so the newest day is always labelled.
+      marksAll.reverse().forEach((x, k) => { if (k % every === 0) marks.push([x.getTime() / 1000, days <= 10 ? `${D[x.getDay()]} ${x.getDate()}` : `${x.getDate()} ${M[x.getMonth()]}`]); });
+      marks.reverse();
+    }
+    const out = [];
+    let k = 0;
+    if (now != null && now >= w.t0 && now <= w.t1) out.push(`<span style="left:${(w.f(now) * 100).toFixed(2)}%;transform:${w.f(now) < 0.02 ? "none" : "translateX(-50%)"}">now</span>`);
+    for (const [t, label] of marks) {
+      const p = w.f(t) * 100;
+      if (now != null && Math.abs(p - w.f(now) * 100) < 9) continue;
+      const tr = p < 2 ? "none" : p > 98 ? "translateX(-100%)" : "translateX(-50%)";
+      out.push(`<span${k++ % 2 ? ' class="alt"' : ""} style="left:${p.toFixed(2)}%;transform:${tr}">${ChartKit.esc(label)}</span>`);
+    }
+    return out.join("");
+  }
+
+  // ---- the chart -------------------------------------------------------------------------------
+
+  /**
+   * config:
+   *   start, end      the whole range (seconds); min: the shortest window; unit: snap the window to whole units
+   *   summary(w)      the line above the chart
+   *   controls        extra html beside ‹ − + › (range presets, dates)
+   *   readout(t, w)   → { t, time, vals: [{k, v, was, swc, sw}], tail } for the moment t
+   *   defaultAt       "end" (latest, the default) or "start" (now, for a forecast); latest: the word after it
+   *   panels(w)       the plots, lanes and labels inside the stack (w.at is the moment read)
+   *   snaps(w)        the moments the tap columns read (default 48 even columns)
+   *   axis(w)         the time labels (default ChartKit.axis)
+   *   legend          [{id, label, swc, sw}] chips; extras: html after them; hint: the words at the end
+   *   cls             "dual" for a right-hand axis, "slim" to drop the right gutter on a phone
+   */
+  html(key, c) {
+    this.cfg[key] = { start: c.start, end: c.end, min: c.min, unit: c.unit };
+    const s = this.state(key);
+    const w = this.win(key);
+    const E = ChartKit.esc;
+    const atRaw = s.at != null && s.at >= w.t0 && s.at <= w.t1 ? s.at : null;
+    const fallback = c.defaultAt === "start" ? w.t0 : w.t1;
+    const rd = c.readout(atRaw ?? fallback, w) || { t: atRaw ?? fallback, time: "", vals: [] };
+    const edge = c.defaultAt === "start" ? w.atStart : w.atEnd;
+    w.at = rd.t;
+    const nav = `<div class="seg zoom" role="group" aria-label="Move and zoom the chart">
+      <button type="button" data-act="ck-nav" data-v="${E(key)}:back" aria-label="Earlier"${w.atStart ? " disabled" : ""}>‹</button><button type="button" data-act="ck-nav" data-v="${E(key)}:out" aria-label="Zoom out"${w.span >= w.full ? " disabled" : ""}>−</button><button type="button" data-act="ck-nav" data-v="${E(key)}:in" aria-label="Zoom in"${w.span <= Math.min(c.min || w.full, w.full) + 1 ? " disabled" : ""}>+</button><button type="button" data-act="ck-nav" data-v="${E(key)}:fwd" aria-label="Later"${w.atEnd ? " disabled" : ""}>›</button></div>`;
+    const read = `<div class="bc-read" aria-live="polite"><span class="bc-t">${E(rd.time)}${atRaw == null && edge && c.latest ? E(c.latest) : ""}</span>${
+      rd.vals.map((v) => `<span class="bc-v">${v.swc ? `<i class="${E(v.swc)}" style="${E(v.sw || "")}"></i>` : ""}${E(v.k)} <b>${E(v.v)}</b>${v.was != null ? `<span class="was">was ${E(v.was)}</span>` : ""}</span>`).join("")}${
+      rd.tail ? `<span class="bc-v small wrap">${E(rd.tail)}</span>` : ""}</div>`;
+    const snaps = c.snaps ? c.snaps(w) : Array.from({ length: 48 }, (_, k) => w.t0 + ((k + 0.5) * w.span) / 48);
+    const label = c.snapLabel || ((t) => new Date(t * 1000).toLocaleString());
+    const cross = rd.t >= w.t0 && rd.t <= w.t1 ? `<div class="cx" style="left:calc(var(--pl) + (100% - var(--pl) - var(--pr)) * ${w.f(rd.t).toFixed(4)})"></div>` : "";
+    const dragging = this.g && this.g.key === key && this.g.drag;
+    const changed = w.span < w.full || w.off > 0.5;
+    const chips = (c.legend || []).map((g) => {
+      const off = s.hidden.has(g.id);
+      return `<button type="button" class="lg${off ? " off" : ""}" aria-pressed="${!off}" data-act="ck-series" data-v="${E(key)}:${E(g.id)}"><i class="${E(g.swc)}" style="${E(off ? "" : g.sw || "")}"></i>${E(g.label)}</button>`;
+    }).join("");
+    const hint = changed ? `<button type="button" class="btn sm quiet" data-act="ck-reset" data-v="${E(key)}">${E(c.resetWord || "Show the whole range")}</button>`
+      : E(`${c.hint || "Tap the chart to read it"} · ‹ › to move, − + to zoom · or drag the chart`);
+    return `<div class="chart"><div class="ck${c.cls ? ` ${c.cls}` : ""}">
+      <div class="ck-top"><span class="small">${E(c.summary ? c.summary(w) : "")}</span><div class="ck-ctl">${nav}${c.controls || ""}</div></div>
+      ${read}
+      <div class="ck-stack${dragging ? " dragging" : ""}" data-ck="${E(key)}">
+        ${c.panels(w)}
+        ${cross}
+        <div class="csnap">${snaps.map((t) => `<button type="button" data-act="ck-pick" data-v="${E(key)}:${Math.round(t)}" aria-label="Read ${E(label(t))}"></button>`).join("")}</div>
+      </div>
+      <div class="ck-xax">${c.axis ? c.axis(w) : ChartKit.axis(w)}</div>${c.after || ""}
+    </div></div>
+    <div class="legend"><span class="small lg-hint">Show:</span>${chips}${c.extras || ""}<span class="charthint">${hint}</span></div>`;
+  }
+}
+// ===================================================== end of the Chart kit ======================
+
 class UnderfloorHeatingPage extends HTMLElement {
   constructor() {
     super();
     this._root = this.attachShadow({ mode: "open" });
-    this._s = { tab: tabFromHash() || "Now", setup: null, openInfo: null, hidden: new Set(), cross: null, askRange: 24, askCross: null, askOpen: false, askConfirm: false, period: null, cmp: { preset: "previous" }, rp: null, draft: null };
+    this._s = { tab: tabFromHash() || "Now", setup: null, openInfo: null, openDd: null, askOpen: false, askConfirm: false };
     this._data = null;
-    this._history = null;
-    this._hchart = null;
-    this._achart = null; // Now: supply, return and boiler asked, for the floor card
+    // The Chart kit keeps what each chart shows (zoom, the moment read, hidden series) across redraws.
+    this._ck = new ChartKit({ render: () => this._render() });
     this._settings = null;
     this._draft = null;
     this._error = null;
-    this._views = {};
     this._root.addEventListener("click", (e) => {
-      if (this._dragMoved) { this._dragMoved = false; e.preventDefault(); return; } // a drag is not a tap
       const sb = e.target.closest(".sb");
       if (sb) { if (e.detail === 0) this._stepBy(sb, Number(sb.dataset.sb)); return; }
       this._click(e);
     });
-    this._root.addEventListener("pointerdown", (e) => { if (e.target.closest(".sb")) this._holdStart(e); else this._chartDown(e); });
+    this._root.addEventListener("pointerdown", (e) => { if (e.target.closest(".sb")) this._holdStart(e); else this._ck.down(e); });
     for (const ev of ["pointerup", "pointercancel", "pointerleave"]) this._root.addEventListener(ev, () => this._holdStop());
     this._onHash = () => { const t = tabFromHash(); if (t && t !== this._s.tab) this._set({ tab: t }); };
     this._fieldErr = null;
-    this._root.addEventListener("pointermove", (e) => this._chartMove(e));
-    this._root.addEventListener("pointerup", (e) => this._chartUp(e));
-    this._root.addEventListener("pointercancel", (e) => this._chartUp(e));
-    this._root.addEventListener("wheel", (e) => this._chartWheel(e), { passive: false });
+    this._root.addEventListener("pointermove", (e) => this._ck.move(e));
+    this._root.addEventListener("pointerup", (e) => this._ck.up(e));
+    this._root.addEventListener("pointercancel", (e) => this._ck.up(e));
+    this._root.addEventListener("wheel", (e) => this._ck.wheel(e), { passive: false });
+    this._root.addEventListener("dblclick", (e) => this._ck.dbl(e));
     this._root.addEventListener("input", (e) => this._input(e));
     this._root.addEventListener("change", (e) => this._input(e));
   }
@@ -792,7 +1215,6 @@ class UnderfloorHeatingPage extends HTMLElement {
       if (this._error === LOST) this._error = null;
       if (!this._editing()) this._render();
     }, { type: "underfloor_heating/subscribe" });
-    if (this._s.tab === "History") { this._loadHistory(); this._loadChart(); } // opened on #history
     await this._loadSettings();
   }
 
@@ -816,9 +1238,6 @@ class UnderfloorHeatingPage extends HTMLElement {
     if (patch.tab && location.hash.slice(1).toLowerCase() !== patch.tab.toLowerCase()) {
       try { history.replaceState(history.state, "", location.pathname + location.search + "#" + patch.tab.toLowerCase()); } catch (_e) { /* an embedding that forbids it */ }
     }
-    if (patch.period) { delete this._views.mani; this._hchart = null; this._s.cross = null; }
-    if (patch.tab === "History" || patch.period || patch.cmp) this._loadHistory();
-    if (patch.tab === "History" || patch.period) this._loadChart();
     if (patch.tab === "Settings") this._draft = this._settings ? JSON.parse(JSON.stringify(this._settings)) : null;
     this._render();
   }
@@ -834,82 +1253,6 @@ class UnderfloorHeatingPage extends HTMLElement {
     }
   }
 
-  // ---- chart gestures: drag to move, pinch / Ctrl+scroll to zoom ----------
-
-  _viewOf(stack) {
-    const key = stack.dataset.chart;
-    const view = this._views[key] || (this._views[key] = { span: Number(stack.dataset.full), off: 0 });
-    view.max = Number(stack.dataset.max) || 1440;
-    view.min = Number(stack.dataset.min) || 30;
-    return view;
-  }
-
-  _clampView(view) {
-    const max = view.max || 1440, min = Math.min(view.min || 30, max);
-    view.span = Math.min(Math.max(view.span, min), max);
-    view.off = Math.min(Math.max(view.off, 0), max - view.span);
-  }
-
-  _chartDown(e) {
-    const stack = e.target.closest("[data-chart]");
-    if (!stack) return;
-    if (!this._gesture || this._gesture.stack.dataset.chart !== stack.dataset.chart) {
-      this._gesture = { key: stack.dataset.chart, stack, pointers: new Map() };
-    }
-    const g = this._gesture;
-    g.pointers.set(e.pointerId, { x: e.clientX, x0: e.clientX });
-    const view = this._viewOf(stack);
-    g.start = { span: view.span, off: view.off, width: stack.getBoundingClientRect().width || 1 };
-    for (const p of g.pointers.values()) p.x0 = p.x;
-    if (g.pointers.size === 2) {
-      const [p, q] = [...g.pointers.values()];
-      g.pinch0 = Math.abs(p.x - q.x) || 1;
-    }
-    this._dragMoved = false;
-  }
-
-  _chartMove(e) {
-    const g = this._gesture;
-    if (!g || !g.pointers.has(e.pointerId)) return;
-    g.pointers.get(e.pointerId).x = e.clientX;
-    const stack = this._root.querySelector(`[data-chart="${g.key}"]`) || g.stack;
-    const view = this._viewOf(stack);
-    if (g.pointers.size === 1) {
-      const dx = e.clientX - g.pointers.get(e.pointerId).x0;
-      if (Math.abs(dx) < 6 && !this._dragMoved) return;
-      this._dragMoved = true;
-      stack.classList.add("dragging");
-      view.span = g.start.span;
-      view.off = g.start.off + (dx / g.start.width) * g.start.span; // drag right = back in time
-    } else if (g.pointers.size === 2 && g.pinch0) {
-      const [p, q] = [...g.pointers.values()];
-      this._dragMoved = true;
-      view.span = g.start.span * (g.pinch0 / (Math.abs(p.x - q.x) || 1));
-    }
-    this._clampView(view);
-    this._frame ||= requestAnimationFrame(() => { this._frame = null; this._render(); });
-  }
-
-  _chartUp(e) {
-    const g = this._gesture;
-    if (!g) return;
-    g.pointers.delete(e.pointerId);
-    if (!g.pointers.size) {
-      this._root.querySelector(`[data-chart="${g.key}"]`)?.classList.remove("dragging");
-      this._gesture = null;
-    }
-  }
-
-  _chartWheel(e) {
-    const stack = e.target.closest("[data-chart]");
-    if (!stack || !(e.ctrlKey || e.metaKey)) return; // plain scrolling keeps scrolling the page
-    e.preventDefault();
-    const view = this._viewOf(stack);
-    view.span *= e.deltaY > 0 ? 1.15 : 1 / 1.15;
-    this._clampView(view);
-    this._render();
-  }
-
   // ---- events ---------------------------------------------------------
 
   _click(e) {
@@ -918,28 +1261,15 @@ class UnderfloorHeatingPage extends HTMLElement {
     if (el.tagName === "A" && el.getAttribute("href") === "#") e.preventDefault();
     const act = el.dataset.act;
     const v = el.dataset.v;
-    if (act === "tab") this._set({ tab: v, setup: null, openInfo: null });
+    if (act.startsWith("ck-")) { this._ck.click(act, v); return; }
+    if (act === "noop") return;
+    if (act === "tab") this._set({ tab: v, setup: null, openInfo: null, openDd: null });
     else if (act === "info") this._set({ openInfo: this._s.openInfo === v ? null : v });
     else if (act === "close") this._set({ openInfo: null });
-    else if (act === "series") {
-      const h = this._s.hidden;
-      h.has(v) ? h.delete(v) : h.add(v);
-      this._render();
-    } else if (act === "chart-reset") { delete this._views[v]; this._set({ cross: null, askCross: null }); }
-    else if (act === "chart-nav") {
-      const [how, key] = v.split(":");
-      const stack = this._root.querySelector(`[data-chart="${key}"]`);
-      if (!stack) return;
-      const view = this._viewOf(stack);
-      if (how === "in") view.span /= 2;
-      else if (how === "out") view.span *= 2;
-      else if (how === "back") view.off += view.span / 2;
-      else if (how === "fwd") view.off -= view.span / 2;
-      this._clampView(view);
-      this._render();
-    }
-    else if (act === "ask-range") { delete this._views.ask; this._s.askRange = Number(v); this._s.askCross = null; this._achart = null; this._render(); }
-    else if (act === "ask-cross") this._set({ askCross: this._s.askCross === Number(v) ? null : Number(v) });
+    else if (act === "dd") this._set({ openDd: this._s.openDd === v ? null : v, openInfo: null });
+    else if (act === "dd-close") this._set({ openDd: null });
+    else if (act === "dd-pick") { const i = v.lastIndexOf("|"); this._s.openDd = null; this._ddPick(v.slice(0, i), v.slice(i + 1)); }
+    else if (act === "hx-span" || act === "ax-span") this._spanPick(act === "hx-span" ? "hx" : "ax", v);
     else if (act === "ask-open") this._set({ askOpen: !this._s.askOpen });
     else if (act === "ask-confirm") this._set({ askConfirm: v === "1" });
     else if (act === "ask-check") { this._s.askConfirm = false; this._ws({ type: "underfloor_heating/ask/check", start: v === "start" }).then(() => this._render()); }
@@ -951,13 +1281,6 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "goto") this._set({ tab: v, setup: null });
     else if (act === "link") this._ws({ type: "underfloor_heating/link", domain: v }).then(() => this._render());
     else if (act === "unlink") this._ws({ type: "underfloor_heating/unlink", domain: v }).then(() => this._render());
-    else if (act === "rp-open") this._openPicker(v);
-    else if (act === "rp-close") this._set({ rp: null, draft: null });
-    else if (act === "rp-preset") this._pickPreset(v);
-    else if (act === "rp-day") this._pickDay(v);
-    else if (act === "rp-month" && this._s.draft) { this._s.draft.month = addMonths(this._s.draft.month, Number(v)); this._render(); }
-    else if (act === "rp-apply") this._applyPicker();
-    else if (act === "period-step") this._stepPeriod(Number(v));
     else if (act === "all-log") this._set({ allLog: !this._s.allLog });
     else if (act === "setup-open") { e.preventDefault(); this._draft = this._settings ? JSON.parse(JSON.stringify(this._settings)) : null; this._s.setup = null; this._s.guide = null; this._goStep(this._nextStep()); }
     else if (act === "setup-exit") { e.preventDefault(); this._ws({ type: "underfloor_heating/setup/restore" }); this._set({ setup: null }); }
@@ -1095,7 +1418,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       ? `<main><div class="empty">Connecting to the manifold…</div></main>`
       : this._s.setup ? this._setupPage()
         : tab === "Now" ? this._now() : tab === "History" ? this._historyTab() : this._settingsTab();
-    const html = `<style>${STYLES}</style><div class="bp">${this._appbar()}${this._s.setup ? "" : this._tabs()}${
+    const html = `<style>${STYLES}${CK_STYLES}</style><div class="bp">${this._appbar()}${this._s.setup ? "" : this._tabs()}${
       this._error ? `<div class="notice error" role="alert">${esc(this._error)}</div>` : ""}${body}</div>`;
     if (html === this._html) return;
     this._html = html;
@@ -1123,11 +1446,13 @@ class UnderfloorHeatingPage extends HTMLElement {
       const fix = left < 8 ? shift + (8 - left) : shift;
       if (fix) pop.style.transform = `translateX(${Math.round(fix)}px)`;
     }
-    for (const panel of this._root.querySelectorAll(".rpanel")) {
-      panel.style.transform = "";
-      if (getComputedStyle(panel).position === "fixed") continue; // the phone sheet is full width
-      const over = panel.getBoundingClientRect().right - (vw - 16);
-      if (over > 0) panel.style.transform = `translateX(-${Math.ceil(over)}px)`;
+    // A dropdown menu, too, is nudged until it sits wholly on the screen.
+    for (const menu of this._root.querySelectorAll(".dd-menu")) {
+      menu.style.maxWidth = `${vw - 16}px`;
+      menu.style.transform = "";
+      const box = menu.getBoundingClientRect();
+      const shift = box.right > vw - 8 ? vw - 8 - box.right : box.left < 8 ? 8 - box.left : 0;
+      if (shift) menu.style.transform = `translateX(${Math.round(shift)}px)`;
     }
   }
 
@@ -1363,102 +1688,286 @@ class UnderfloorHeatingPage extends HTMLElement {
       ${open ? inner : ""}</div></section>`;
   }
 
-  async _loadAskChart() {
-    const hours = this._s.askRange;
-    this._achartFor = hours;
-    this._achartAt = Date.now();
-    try {
-      const res = await this._hass.callWS({ type: "underfloor_heating/ask/chart", hours });
-      if (this._achartFor === hours) this._achart = res;
-    } catch (err) {
-      if (this._achartFor === hours) this._achart = { error: errText(err) };
+  _askChart() {
+    const v = this._xv("ax");
+    const controls = this._axControls();
+    const wait = (text) => `<div class="chart"><div class="ck-top"><span class="small"></span><div class="ck-ctl">${controls}</div></div><div class="empty">${esc(text)}</div></div>`;
+    const msg = this._axMsg();
+    if (!msg) return wait("Pick a first day on or before the last day.");
+    const ans = this._need("ask", msg, this._rolls(v));
+    if (!ans) return wait("Loading the chart…");
+    if (ans.error) return wait(ans.error);
+    const hc = ans.data;
+    const P = UnderfloorHeatingPage;
+    const cur = P._dense(hc, ["sup", "ret", "ask"]);
+    const c = v.compare && hc.compare ? hc.compare : null;
+    const shift = c ? hc.start - c.start : 0;
+    const was = c ? P._dense(c, ["sup", "ret", "ask"], shift) : null;
+    const half = cur.S / 2;
+    const val = (pts, t) => ChartKit.at(pts, t, half * 1.01)?.[1] ?? null;
+    const T = (x) => (typeof x === "number" ? `${f1(x)} °C` : "—");
+    const A = (x) => (typeof x === "number" ? `${Math.round(x)} °C` : "—");
+    const H = 180;
+    const colour = { sup: "var(--c-flow)", ret: "var(--c-return)", ask: "var(--c-set)" };
+    return this._ck.html("ask", {
+      start: hc.start, end: hc.end, min: Math.min(3600, hc.end - hc.start), controls,
+      summary: (w) => {
+        const asks = ChartKit.seen(cur.pts.ask, w), sups = ChartKit.seen(cur.pts.sup, w);
+        if (!asks.length && !sups.length) return "No readings recorded here yet.";
+        const rng = (xs, dp) => (xs.length ? `${Math.min(...xs).toFixed(dp)}–${Math.max(...xs).toFixed(dp)}` : "—");
+        return `Boiler asked ${rng(asks, 0)} °C · floor water ${rng(sups, 1)} °C`;
+      },
+      latest: " · latest",
+      readout: (t, w) => {
+        const at = (ChartKit.at(cur.pts.sup, t) || [t])[0];
+        const vals = [];
+        const one = (k, label, fmt, swc, sw) => {
+          if (w.hidden.has(k)) return;
+          vals.push({ k: label, v: fmt(val(cur.pts[k], at)), was: was ? fmt(val(was.pts[k], at)).replace(" °C", "") : null, swc, sw });
+        };
+        one("ask", "Boiler asked", A, "sw dash", "");
+        one("sup", "Supply", T, "sw", `background:${colour.sup}`);
+        one("ret", "Return", T, "sw", `background:${colour.ret}`);
+        return { t: at, time: P._when(at - half), vals, tail: was ? `was = ${P._when(at - half - shift)}` : "" };
+      },
+      snapLabel: (t) => P._when(t),
+      panels: (w) => {
+        const keys = ["ask", "ret", "sup"].filter((k) => !w.hidden.has(k));
+        const values = keys.flatMap((k) => [...ChartKit.seen(cur.pts[k], w), ...(was ? ChartKit.seen(was.pts[k], w) : [])]);
+        const sc = P._tScale(values, H);
+        const draw = (k, pts, faint) => {
+          const d = k === "ask" ? P._stepPath(pts, w, sc.y, cur.S) : ChartKit.path(pts, w, sc.y);
+          return `<path d="${d}" fill="none" stroke="${colour[k]}"${faint ? ' stroke-opacity=".35"' : ""} stroke-width="${faint ? 1.25 : k === "ask" ? 1.5 : 1.75}"${k === "ask" ? ' stroke-dasharray="5 4"' : ""} vector-effect="non-scaling-stroke"></path>`;
+        };
+        const faint = was ? keys.map((k) => draw(k, was.pts[k], true)).join("") : "";
+        const lines = keys.map((k) => draw(k, cur.pts[k], false)).join("");
+        const empty = values.length ? "" : `<div class="ck-empty">${keys.length ? "No readings recorded here yet." : "Every line is hidden. Turn one on below."}</div>`;
+        return `<div class="ck-p" style="height:${H}px">${ChartKit.ylabs(sc.ticks, P._deg)}
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${faint}${lines}</svg>${empty}</div>`;
+      },
+      legend: [{ id: "sup", label: "Supply", swc: "sw", sw: `background:${colour.sup}` }, { id: "ret", label: "Return", swc: "sw", sw: `background:${colour.ret}` },
+        { id: "ask", label: "Boiler asked", swc: "sw dash", sw: "" }],
+      extras: was ? `<span class="small lgk">faint lines: ${esc(this._cmpLabel("ax"))}</span>` : "",
+    });
+  }
+
+  _axControls() {
+    const v = this._xv("ax");
+    const seg = this._rangeSeg("ax-span", v.span, [["6h", "6 h"], ["24h", "24 h"], ["3d", "3 d"], ["custom", "Custom"]]);
+    return `${seg}${v.span === "custom" ? this._cdates("ax", v) : ""}${this._cmpPick("ax")}`;
+  }
+
+  // ---- Ranges, comparisons and answers for every chart (0.4.4: each one is the Chart kit's) ------
+
+  _tz() { return this._hass?.config?.time_zone; }
+
+  _today() { return isoDayIn(new Date(), this._tz()); }
+
+  /** What each group of charts shows: History (hx) and the floor's request on Now (ax). Days are Home Assistant's. */
+  _xv(which) {
+    if (!this._xvs) {
+      const tz = this._tz();
+      const to = isoDayIn(new Date(), tz);
+      const back = (n) => isoDayIn(new Date(Date.now() - n * 86400000), tz);
+      this._xvs = { hx: { span: "7d", from: back(6), to, compare: true, cmp: "previous" },
+        ax: { span: "24h", from: back(2), to, compare: false, cmp: "previous" } };
     }
+    return this._xvs[which];
+  }
+
+  /** The custom days, or null when they make no sense. */
+  _days(v) {
+    const ok = /^\d{4}-\d{2}-\d{2}$/;
+    return ok.test(v.from) && ok.test(v.to) && v.from <= v.to ? { start: v.from, end: v.to } : null;
+  }
+
+  /** The days a range covers, when it is whole days. */
+  _rangeDays(v) {
+    const t = this._today();
+    if (v.span === "custom") return this._days(v);
+    if (v.span === "7d") return { start: addDays(t, -6), end: t };
+    if (v.span === "30d") return { start: addDays(t, -29), end: t };
+    return null;
+  }
+
+  /** History's two questions: the day figures and the manifold chart. Null when the custom days make no sense. */
+  _hxMsgs() {
+    const v = this._xv("hx");
+    const range = v.span === "custom" ? this._days(v) : { span: v.span };
+    if (!range) return null;
+    return { hist: { type: "underfloor_heating/history", ...range, compare: v.compare ? v.cmp : "none" },
+      chart: { type: "underfloor_heating/chart", ...range, ...(v.compare ? { compare: v.cmp } : {}) } };
+  }
+
+  _axMsg() {
+    const v = this._xv("ax");
+    const range = v.span === "custom" ? this._days(v) : { hours: { "6h": 6, "24h": 24, "3d": 72 }[v.span] };
+    if (!range) return null;
+    return { type: "underfloor_heating/ask/chart", ...range, ...(v.compare ? { compare: v.cmp } : {}) };
+  }
+
+  /** A range that runs up to now goes stale: it is asked again every 5 minutes, the old answer shown meanwhile. */
+  _rolls(v) { return v.span !== "custom" || v.to >= this._today(); }
+
+  /**
+   * The answer to a question, asked once and kept under the question it answers, so an answer for a
+   * range picked and picked back is never lost or mistaken for another's. Null until it comes.
+   */
+  _need(slot, msg, roll = false) {
+    const key = JSON.stringify(msg);
+    const box = ((this._asked ||= {})[slot] ||= { answers: new Map(), pending: new Set(), at: new Map() });
+    const ans = box.answers.get(key) || null;
+    const stale = ans && roll && Date.now() - (box.at.get(key) || 0) > 300000;
+    if ((!ans || stale) && !box.pending.has(key) && this._hass) this._askWS(box, key, msg);
+    return ans;
+  }
+
+  async _askWS(box, key, msg) {
+    box.pending.add(key);
+    try {
+      const data = await this._hass.callWS(msg);
+      box.answers.delete(key);
+      box.answers.set(key, { data });
+      if (this._error === LOST) this._error = null;
+    } catch (err) {
+      if (!box.answers.get(key)?.data) box.answers.set(key, { error: errText(err) });
+      if (errText(err) === LOST) this._error = LOST;
+    }
+    box.at.set(key, Date.now());
+    box.pending.delete(key);
+    while (box.answers.size > 8) { const k = box.answers.keys().next().value; box.answers.delete(k); box.at.delete(k); }
     this._render();
   }
 
-  _askChart() {
-    const hc = this._achart;
-    if (!hc || (this._achartAt && Date.now() - this._achartAt > 300000 && this._achartFor === this._s.askRange)) {
-      if (this._hass && !this._askLoading) { this._askLoading = true; this._loadAskChart().finally(() => { this._askLoading = false; }); }
-      if (!hc) return `<div class="bc"><div class="empty">Loading the chart…</div></div>`;
-    }
-    if (hc.error) return `<div class="bc"><div class="empty">${esc(hc.error)}</div></div>`;
-    const key = "ask";
-    const maxSpan = Math.round((hc.end - hc.start) / 60);
-    const minSpan = Math.min(60, maxSpan);
-    const view = this._views[key] || { span: maxSpan, off: 0 };
-    const span = Math.min(Math.max(view.span, minSpan), maxSpan);
-    const t1 = hc.end - view.off * 60, t0 = t1 - span * 60;
-    const pts = hc.points.filter((p) => p.t >= t0 && p.t <= t1 + hc.step * 60);
-    const nav = `<div class="seg zoom" role="group" aria-label="Move and zoom the chart">
-      <button data-act="chart-nav" data-v="back:${key}" aria-label="Earlier" ${view.off >= maxSpan - span - 0.5 ? "disabled" : ""}>‹</button>
-      <button data-act="chart-nav" data-v="out:${key}" aria-label="Zoom out" ${span >= maxSpan ? "disabled" : ""}>−</button>
-      <button data-act="chart-nav" data-v="in:${key}" aria-label="Zoom in" ${span <= minSpan ? "disabled" : ""}>+</button>
-      <button data-act="chart-nav" data-v="fwd:${key}" aria-label="Later" ${view.off <= 0.5 ? "disabled" : ""}>›</button></div>`;
-    const ranges = `<div class="seg sm" role="group" aria-label="Chart range">${[[6, "6 h"], [24, "24 h"], [72, "3 d"]].map(([h, l]) => `<button class="${this._s.askRange === h ? "on" : ""}" data-act="ask-range" data-v="${h}">${l}</button>`).join("")}</div>`;
-    const asks = pts.map((p) => p.ask).filter((v) => v != null), sups = pts.map((p) => p.sup).filter((v) => v != null);
-    const rng = (xs, dp) => (xs.length ? `${Math.min(...xs).toFixed(dp)}–${Math.max(...xs).toFixed(dp)}` : "—");
-    const summary = `Boiler asked ${rng(asks, 0)} °C · floor water ${rng(sups, 1)} °C`;
-    const top = `<div class="bc-top"><span class="small">${summary}</span><div class="bc-ctl">${nav}${ranges}</div></div>`;
-    if (!pts.length) return `<div class="bc">${top}<div class="empty">No readings recorded for this period yet.</div></div>`;
-    let lo = 99, hi = 0;
-    for (const p of pts) for (const v of [p.sup, p.ret, p.ask]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-    lo = Math.floor((lo - 1) / 5) * 5; hi = Math.ceil((hi + 1) / 5) * 5;
-    const H = 180, X = (t) => ((t - t0) / (span * 60)) * 1000, Y = (v) => H - ((v - lo) / (hi - lo || 1)) * H;
-    const line = (k, stepped) => {
-      let dd = "", pen = false, prev = null;
-      for (const p of pts) {
-        if (p[k] == null) { pen = false; continue; }
-        if (stepped && pen && prev != null) dd += "L" + X(p.t).toFixed(1) + " " + Y(prev).toFixed(1) + " ";
-        dd += (pen ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p[k]).toFixed(1) + " ";
-        pen = true; prev = p[k];
-      }
-      return dd.trim();
-    };
-    const ticks = []; for (let v = lo; v <= hi; v += 5) ticks.push(v);
-    const hidden = this._s.hidden;
-    const N = 24;
-    const at = (k) => pts[Math.min(pts.length - 1, Math.round(((k + 0.5) * pts.length) / N))];
-    const cp = this._s.askCross == null ? pts[pts.length - 1] : at(this._s.askCross);
-    const read = `<div class="bc-read" aria-live="polite"><span class="bc-t">${hhmm(cp.t)}${this._s.askCross == null ? " · latest" : ""}</span>
-      <span class="bc-v"><i class="sw dash"></i>Boiler asked <b>${cp.ask == null ? "—" : Math.round(cp.ask) + " °C"}</b></span>
-      <span class="bc-v"><i class="sw" style="background:var(--c-flow)"></i>Supply <b>${f1(cp.sup)} °C</b></span>
-      <span class="bc-v"><i class="sw" style="background:var(--c-return)"></i>Return <b>${f1(cp.ret)} °C</b></span></div>`;
-    const cx = this._s.askCross == null ? null : X(cp.t) / 10;
-    const chip = (k, label, sw) => `<button class="lg${hidden.has(k) ? " off" : ""}" aria-pressed="${!hidden.has(k)}" data-act="series" data-v="${k}">${sw}${label}</button>`;
-    return `<div class="bc" style="--gr:12px">${top}${read}
-      <div class="bc-stack" data-chart="${key}" data-full="${maxSpan}" data-max="${maxSpan}" data-min="${minSpan}">
-        <div class="bc-p" style="height:${H}px">
-          ${ticks.map((v) => `<div class="ylab" style="top:${((Y(v) / H) * 100).toFixed(2)}%">${v}°</div>`).join("")}
-          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">
-            ${ticks.map((v) => `<line x1="0" x2="1000" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
-            <path d="${line("ask", true)}" fill="none" stroke-opacity="${hidden.has("a-ask") ? 0 : 1}" stroke="var(--c-set)" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"></path>
-            <path d="${line("ret")}" fill="none" stroke-opacity="${hidden.has("a-ret") ? 0 : 1}" stroke="var(--c-return)" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>
-            <path d="${line("sup")}" fill="none" stroke-opacity="${hidden.has("a-sup") ? 0 : 1}" stroke="var(--c-flow)" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>
-          </svg>
-          ${cx == null ? "" : `<span class="bc-x" style="left:${cx.toFixed(2)}%"></span>`}
-        </div>
-        <div class="bc-snap" style="bottom:22px">${Array.from({ length: N }, (_, k) => `<button data-act="ask-cross" data-v="${k}" aria-label="Show values at ${esc(hhmm(at(k).t))}"></button>`).join("")}</div>
-        <div class="bc-xax">${this._clockAxis(t0, t1)}</div>
-      </div>
-      <div class="legend"><span class="small lg-hint">Show:</span>${chip("a-sup", "Supply", '<i class="sw" style="background:var(--c-flow)"></i>')}${chip("a-ret", "Return", '<i class="sw" style="background:var(--c-return)"></i>')}${chip("a-ask", "Boiler asked", '<i class="sw dash"></i>')}
-        <span class="charthint">${view.off || view.span !== maxSpan ? `<button class="btn sm quiet" data-act="chart-reset" data-v="${key}">Show the whole ${this._s.askRange === 72 ? "3 days" : this._s.askRange + " h"}</button>` : "‹ › to move, − + to zoom · or drag the chart · tap to read"}</span></div></div>`;
+  _chartKeys(which) { return which === "hx" ? ["tl", "mani", "heat", "pumph"] : ["ask"]; }
+
+  _spanPick(which, span) {
+    this._xv(which).span = span;
+    for (const key of this._chartKeys(which)) this._ck.reset(key);
+    this._render();
   }
 
-  _clockAxis(t0, t1) {
-    // A rolling window: marks on whole clock hours, not hours since the window began.
-    const hours = (t1 - t0) / 3600;
-    const every = hours <= 3 ? 0.5 : hours <= 8 ? 1 : hours <= 30 ? 4 : 12;
-    const d = new Date(t0 * 1000); d.setMinutes(0, 0, 0);
-    const marks = [];
-    for (let t = d.getTime() / 1000; t <= t1; t += 1800) {
-      const x = new Date(t * 1000), h = x.getHours() + x.getMinutes() / 60;
-      if (t < t0 || Math.abs(h / every - Math.round(h / every)) > 1e-6) continue;
-      const clock = `${String(x.getHours()).padStart(2, "0")}:${String(x.getMinutes()).padStart(2, "0")}`;
-      marks.push([t, every >= 12 && h === 0 ? x.toLocaleDateString([], { weekday: "short", day: "numeric" }) : clock]);
+  _ddPick(key, value) {
+    if (key === "hx-cmp" || key === "ax-cmp") this._xv(key.slice(0, 2)).cmp = value;
+    this._render();
+  }
+
+  _hxInput(el, e) {
+    const [which, f] = el.dataset.hx.split(":");
+    const v = this._xv(which);
+    if (f === "compare") { v.compare = el.checked; this._render(); return; }
+    if (e.type !== "change" || (f !== "from" && f !== "to")) return;
+    v[f] = el.value;
+    for (const key of this._chartKeys(which)) this._ck.reset(key);
+    this._render();
+  }
+
+  /** The comparison periods, named with their days when the range is whole days. */
+  _cmpOptions(which) {
+    const v = this._xv(which);
+    const words = { "6h": ["Previous 6 h", "Same 6 h last year"], "24h": ["Previous 24 h", "Same day last year"], "3d": ["Previous 3 days", "Same days last year"],
+      "7d": ["Previous 7 days", "Same week last year"], "30d": ["Previous 30 days", "Same 30 days last year"] }[v.span] || ["The days before", "Same days last year"];
+    const days = this._rangeDays(v);
+    if (!days) return [["previous", words[0]], ["last_year", words[1]]];
+    const n = daysIn(days.start, days.end);
+    const year = (a, b) => { const r = fmtRange(a, b); return a.slice(0, 4) !== this._today().slice(0, 4) && !r.includes(a.slice(0, 4)) ? `${r} ${a.slice(0, 4)}` : r; };
+    return [["previous", `${words[0]} · ${year(addDays(days.start, -n), addDays(days.end, -n))}`],
+      ["last_year", `${words[1]} · ${year(addDays(days.start, -364), addDays(days.end, -364))}`]];
+  }
+
+  _cmpLabel(which) {
+    const v = this._xv(which);
+    return this._cmpOptions(which).find(([k]) => k === v.cmp)?.[1] || "";
+  }
+
+  _cmpPick(which) {
+    const v = this._xv(which);
+    return `<span class="cmpw"><label class="check"><input type="checkbox" data-hx="${which}:compare"${v.compare ? " checked" : ""}>Compare with</label>${
+      this._dd(`${which}-cmp`, this._cmpOptions(which), v.cmp, { aria: "Comparison period", right: true, disabled: !v.compare })}</span>`;
+  }
+
+  _cdates(which, v) {
+    const t = this._today();
+    return `<div class="cdates"><span class="small">From</span><input class="inp" type="date" data-hx="${which}:from" value="${esc(v.from)}" max="${t}" aria-label="From date"><span class="small">to</span><input class="inp" type="date" data-hx="${which}:to" value="${esc(v.to)}" max="${t}" aria-label="To date"></div>`;
+  }
+
+  _rangeSeg(act, current, list) {
+    return `<div class="seg" role="group" aria-label="Range">${list.map(([k, label]) =>
+      `<button type="button" class="${current === k ? "on" : ""}" aria-pressed="${current === k}" data-act="${act}" data-v="${k}">${label}</button>`).join("")}</div>`;
+  }
+
+  /** A custom dropdown, as Room Thermostat's. Options are [value, label]. */
+  _dd(key, opts, value, { aria = "", right = false, disabled = false } = {}) {
+    const open = this._s.openDd === key && !disabled;
+    const cur = opts.find(([v]) => v === value);
+    return `<div class="dd${open ? " open" : ""}${disabled ? " disabled" : ""}" data-act="noop"><button type="button" class="dd-btn" data-act="dd" data-v="${esc(key)}" aria-haspopup="listbox" aria-expanded="${open}" aria-label="${esc(aria)}"${disabled ? " disabled" : ""}>${esc(cur ? cur[1] : value ?? "—")}</button>${
+      open ? `<div class="dd-scrim" data-act="dd-close"></div><div class="dd-menu${right ? " right" : ""}" role="listbox" data-act="noop">${opts.map(([v, label]) =>
+        `<div class="dd-opt${v === value ? " on" : ""}" role="option" aria-selected="${v === value}" data-act="dd-pick" data-v="${esc(key)}|${esc(v)}">${esc(label)}</div>`).join("")}</div>` : ""}</div>`;
+  }
+
+  _hasPump() { return !!(this._settings?.settings?.pump_plug || this._data?.pump?.plug); }
+
+  // ---- drawing helpers ---------------------------------------------------------------------------
+
+  /**
+   * A chart answer's points on its own buckets: [t, v] at each bucket's middle, null where nothing
+   * was recorded. `shift` moves an earlier window's onto this one's. The pump as [from, to] runs.
+   */
+  static _dense(res, keys, shift = 0) {
+    const S = Math.max(60, (res.step || 1) * 60);
+    const n = Math.max(1, Math.ceil((res.end - res.start) / S - 1e-6));
+    const vals = Object.fromEntries(keys.map((k) => [k, new Array(n).fill(null)]));
+    const on = new Array(n).fill(false);
+    for (const p of res.points || []) {
+      const i = Math.min(n - 1, Math.max(0, Math.ceil((p.t - res.start) / S - 1e-6) - 1));
+      for (const k of keys) if (typeof p[k] === "number") vals[k][i] = p[k];
+      if (p.pump === true) on[i] = true;
     }
-    const span = t1 - t0 || 1;
-    return marks.map(([t, label], i) => { const p = ((t - t0) / span) * 100; return `<span${i % 2 ? ' class="alt"' : ""} style="left:${p.toFixed(2)}%;transform:${p < 2 ? "none" : p > 98 ? "translateX(-100%)" : "translateX(-50%)"}">${label}</span>`; }).join("");
+    const mid = (i) => Math.min(res.start + (i + 0.5) * S, res.end) + shift;
+    const pts = Object.fromEntries(keys.map((k) => [k, vals[k].map((x, i) => [mid(i), x])]));
+    const pump = [];
+    let from = null;
+    on.concat([false]).forEach((x, i) => {
+      if (x && from == null) from = i;
+      else if (!x && from != null) { pump.push([res.start + from * S + shift, Math.min(res.start + i * S, res.end) + shift]); from = null; }
+    });
+    return { S, n, pts, pump };
+  }
+
+  /** A held value (what the boiler was asked) as steps, inside the window. */
+  static _stepPath(points, w, y, S) {
+    const out = [];
+    let prev = null;
+    for (const [t, v] of points || []) {
+      if (t < w.t0 - S || t > w.t1 + S) continue;
+      if (v === null || v === undefined) { prev = null; continue; }
+      const x = w.x(t).toFixed(1);
+      out.push(prev == null ? `M${x} ${y(v).toFixed(1)}` : `L${x} ${y(prev).toFixed(1)} L${x} ${y(v).toFixed(1)}`);
+      prev = v;
+    }
+    return out.join(" ");
+  }
+
+  /** A °C axis in 5° steps around the values in view. */
+  static _tScale(values, height) {
+    const seen = values.filter((x) => typeof x === "number" && Number.isFinite(x));
+    const lo = seen.length ? Math.floor((Math.min(...seen) - 1) / 5) * 5 : 20;
+    const hi = seen.length ? Math.max(lo + 5, Math.ceil((Math.max(...seen) + 1) / 5) * 5) : 40;
+    return ChartKit.scale(lo, hi, height, hi - lo > 30 ? 10 : 5);
+  }
+
+  static _deg(v) { return `${v < 0 ? "−" : ""}${Math.abs(v)}°`; }
+
+  /** "Thu 12 Nov · 22:00": a moment, as the readout row says it. */
+  static _when(t) { return `${dayLabelY(new Date(t * 1000))} · ${hhmm(t)}`; }
+
+  /** Runs as rects in a 12-high lane: all of it, or, when comparing, the top 8 for this period and a faint bottom 3 for the earlier one. */
+  static _lane(spans, w, fill, part = "all") {
+    const [y, h, op] = { all: [0, 12, ""], top: [0, 8, ""], was: [9, 3, ' fill-opacity=".55"'] }[part];
+    return (spans || []).filter(([a, b]) => b > w.t0 && a < w.t1).map(([a, b]) => {
+      const x0 = Math.max(0, w.x(a)), x1 = Math.min(1000, w.x(b));
+      return `<rect x="${x0.toFixed(1)}" y="${y}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${h}" fill="${fill}"${op}></rect>`;
+    }).join("");
   }
 
   _askSection(d, data) {
@@ -1805,6 +2314,7 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _input(e) {
     const el = e.target;
+    if (el.dataset.hx) { this._hxInput(el, e); return; }
     if (el.dataset.pkSearch) { this._s.pkq = el.value; this._render(); return; }
     if (!this._draft || !el.dataset.field) return;
     const parts = el.dataset.field.split(".");
@@ -2099,340 +2609,195 @@ class UnderfloorHeatingPage extends HTMLElement {
     return sec.join("");
   }
 
-  // ---- History period picker -------------------------------------------
+  // ---- History: one range and comparison for every chart, each chart the Chart kit's ----------------
 
-  _today() { return isoOf(new Date()); }
-
-  _period() {
-    if (!this._s.period) this._s.period = { preset: "last7", ...this._rangeOf("last7") };
-    return this._s.period;
+  _hxToolbar() {
+    const v = this._xv("hx");
+    const seg = this._rangeSeg("hx-span", v.span, [["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"], ["custom", "Custom"]]);
+    return `<div class="toolbar hxbar">${seg}${v.span === "custom" ? this._cdates("hx", v) : ""}<span class="spacer"></span>${this._cmpPick("hx")}</div>`;
   }
 
-  _rangeOf(key) {
-    const t = this._today();
-    return {
-      today: { start: t, end: t },
-      yesterday: { start: addDays(t, -1), end: addDays(t, -1) },
-      last7: { start: addDays(t, -6), end: t },
-      last30: { start: addDays(t, -29), end: t },
-      month: { start: t.slice(0, 8) + "01", end: t },
-      lastmonth: { start: addMonths(t, -1), end: monthEnd(addMonths(t, -1)) },
-    }[key] || null;
-  }
-
-  _cmpRange(c, period = this._period()) {
-    const n = daysIn(period.start, period.end);
-    if (c.preset === "previous") return [addDays(period.start, -n), addDays(period.start, -1)];
-    if (c.preset === "custom") return c.start ? [c.start, c.end] : null;
-    return null;
-  }
-
-  _cmpPreset() {
-    const c = this._s.cmp.preset;
-    return c === "default" ? "previous" : c;
-  }
-
-  _openPicker(which) {
-    if (this._s.rp === which) { this._set({ rp: null, draft: null }); return; }
-    const t = this._today();
-    let draft;
-    if (which === "range") {
-      const p = this._period();
-      draft = { preset: p.preset, start: p.start, end: p.end, half: false };
-    } else {
-      const preset = this._cmpPreset();
-      const r = this._cmpRange({ ...this._s.cmp, preset });
-      draft = { preset, start: r ? r[0] : null, end: r ? r[1] : null, half: false };
-    }
-    draft.month = (draft.end || t).slice(0, 8) + "01";
-    this._set({ rp: which, draft, openInfo: null });
-  }
-
-  _pickPreset(key) {
-    const d = this._s.draft;
-    if (!d) return;
-    d.preset = key; d.half = false;
-    const r = this._s.rp === "range" ? this._rangeOf(key)
-      : (() => { const x = this._cmpRange({ preset: key, start: d.start, end: d.end }); return x ? { start: x[0], end: x[1] } : null; })();
-    if (r) { d.start = r.start; d.end = r.end; d.month = r.end.slice(0, 8) + "01"; }
-    if (key === "none") { d.start = d.end = null; }
-    this._render();
-  }
-
-  _pickDay(iso) {
-    const d = this._s.draft;
-    if (!d) return;
-    if (d.half && d.start) { d.end = maxIso(d.start, iso); d.start = minIso(d.start, iso); d.half = false; }
-    else { d.start = d.end = iso; d.half = true; }
-    d.preset = "custom";
-    this._render();
-  }
-
-  _applyPicker() {
-    const d = this._s.draft;
-    if (!d) return;
-    if (this._s.rp === "range") {
-      if (!d.start) return;
-      this._set({ rp: null, draft: null, period: { preset: d.preset, start: d.start, end: d.end } });
-    } else {
-      if (d.preset === "custom" && !d.start) return;
-      this._set({ rp: null, draft: null, cmp: { preset: d.preset, start: d.start, end: d.end } });
-    }
-  }
-
-  _stepPeriod(dir) {
-    const p = this._period(), t = this._today();
-    let start, end;
-    if (p.start.endsWith("-01") && (p.end === monthEnd(p.start) || (p.preset === "month"))) {
-      start = addMonths(p.start, dir);
-      end = minIso(monthEnd(start), t);
-    } else {
-      const n = daysIn(p.start, p.end);
-      start = addDays(p.start, dir * n);
-      end = addDays(p.end, dir * n);
-    }
-    if (start > t) return;
-    end = minIso(end, t);
-    const preset = Object.keys({ today: 1, yesterday: 1, last7: 1, last30: 1, month: 1, lastmonth: 1 })
-      .find((k) => { const r = this._rangeOf(k); return r && r.start === start && r.end === end; }) || "custom";
-    this._set({ period: { preset, start, end } });
-  }
-
-  _periodLabel(p) {
-    const names = { today: "Today", yesterday: "Yesterday" };
-    if (names[p.preset]) return names[p.preset];
-    if (p.preset === "month") return monthName(p.start);
-    return fmtRange(p.start, p.end);
-  }
-
-  _cmpLabel() {
-    const c = this._cmpPreset();
-    if (c === "custom") { const r = this._cmpRange(this._s.cmp); return r ? fmtRange(...r) : "Custom range"; }
-    return { previous: "Previous period", none: "Nothing" }[c] || "Previous period";
-  }
-
-  _pickerBar() {
-    const p = this._period(), t = this._today(), s = this._s, rp = s.rp;
-    const bar = `<div class="toolbar pbar">
-      <div class="pgroup"><button class="btn sm pnav" data-act="period-step" data-v="-1" aria-label="Previous period">‹</button>
-        <button class="dd-btn pbtn" data-act="rp-open" data-v="range" aria-haspopup="dialog" aria-expanded="${rp === "range"}">${esc(this._periodLabel(p))}</button>
-        <button class="btn sm pnav" data-act="period-step" data-v="1" aria-label="Next period" ${p.end >= t ? "disabled" : ""}>›</button>${rp === "range" ? this._pickerPanel() : ""}</div>
-      <span class="small">vs</span>
-      <div class="pgroup"><button class="dd-btn pbtn" data-act="rp-open" data-v="cmp" aria-haspopup="dialog" aria-expanded="${rp === "cmp"}">${esc(this._cmpLabel())}</button>${rp === "cmp" ? this._pickerPanel() : ""}</div></div>`;
-    return bar;
-  }
-
-  _pickerPanel() {
-    const s = this._s, d = s.draft, cmp = s.rp === "cmp", t = this._today();
-    const first = this._history?.first_day || null;
-    const p = this._period();
-    let presets;
-    if (cmp) {
-      const prev = this._cmpRange({ preset: "previous" });
-      presets = [
-        ["previous", "Previous period", `${fmtRange(...prev)} · same length`],
-        ["custom", "Custom range", "pick on the calendar"],
-        ["none", "Nothing", "this period only"],
-      ];
-    } else {
-      presets = ["today", "yesterday", "last7", "last30", "month", "lastmonth"].map((k) => {
-        const r = this._rangeOf(k);
-        const label = { today: "Today", yesterday: "Yesterday", last7: "Last 7 days", last30: "Last 30 days", month: "This month", lastmonth: "Last month" }[k];
-        return [k, label, k === "lastmonth" ? monthName(r.start) : fmtRange(r.start, r.end), false];
-      });
-      presets.push(["custom", "Custom range", "pick on the calendar"]);
-    }
-    const title = cmp ? "Compare with" : "Show";
-    const presetHtml = presets.map(([k, label, meta, dis]) =>
-      `<button class="${d.preset === k ? "on" : ""}" data-act="rp-preset" data-v="${k}" ${dis ? "disabled" : ""}><span>${esc(label)}</span><span class="meta">${esc(meta)}</span></button>`).join("");
-
-    const firstMonth = first ? first.slice(0, 8) + "01" : null;
-    const thisMonth = t.slice(0, 8) + "01";
-    const month = (m, cls, navPrev, navNext) => {
-      const offset = (dOf(m).getDay() + 6) % 7, last = monthEnd(m);
-      const cells = [];
-      for (let i = 0; i < offset; i++) cells.push(`<span class="blank"></span>`);
-      for (let iso = m; iso <= last; iso = addDays(iso, 1)) {
-        const off = iso > t || (first && iso < first);
-        let mark = "";
-        if (!off && d.start && iso >= d.start && iso <= d.end) mark = iso === d.start || iso === d.end ? "end" : "in";
-        cells.push(`<button class="${mark}${iso === t ? " today" : ""}" data-act="rp-day" data-v="${iso}" aria-label="${esc(dayMon(iso))}" ${off ? "disabled" : ""}>${dOf(iso).getDate()}</button>`);
-      }
-      const back = `<button data-act="rp-month" data-v="-1" aria-label="Earlier month" ${!navPrev ? "disabled" : ""}>‹</button>`;
-      const fwd = `<button data-act="rp-month" data-v="1" aria-label="Later month" ${!navNext ? "disabled" : ""}>›</button>`;
-      return `<div class="rmonth${cls}"><div class="rmh">${back}<span>${esc(monthName(m, true))}</span>${fwd}</div><div class="rgrid">${
-        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((w) => `<span class="dow">${w}</span>`).join("")}${cells.join("")}</div></div>`;
-    };
-    // Two months, ending at the one in view; on a phone only the later one shows.
-    const later = minIso(d.month, thisMonth), earlier = addMonths(later, -1);
-    const canBack = (m) => !firstMonth || addMonths(m, -1) >= firstMonth;
-    const months = month(earlier, " first", canBack(earlier), false) + month(later, " second", canBack(later) || canBack(earlier), later < thisMonth);
-
-    let sel;
-    if (!d.start) sel = cmp ? "No comparison" : "Tap a day";
-    else if (d.half) sel = `${dayMon(d.start)} · tap another day for a range`;
-    else {
-      const n = daysIn(d.start, d.end);
-      sel = `${fmtRange(d.start, d.end)} · ${n} ${n === 1 ? "day" : "days"}`;
-    }
-    if (cmp && d.preset === "none") sel = "No comparison";
-    return `<div class="dd-scrim" data-act="rp-close"></div><div class="rpanel${cmp ? " cmp" : ""}" role="dialog" aria-label="${title}">
-      <div class="rpresets"><div class="rptitle">${title}</div>${presetHtml}</div>
-      <div class="rcals"><div class="rmonths">${months}</div>
-        <div class="rfoot"><span class="small">${esc(sel)}</span><button class="btn sm quiet" data-act="rp-close">Cancel</button><button class="btn sm primary" data-act="rp-apply">Apply</button></div></div></div>`;
-  }
-
-  // ---- History -----------------------------------------------------------
-
-  async _loadHistory() {
-    const p = this._period();
-    const msg = { type: "underfloor_heating/history", start: p.start, end: p.end };
-    const c = this._s.cmp;
-    if (c.preset === "custom") {
-      const r = this._cmpRange(c);
-      if (r) Object.assign(msg, { compare: "custom", compare_start: r[0], compare_end: r[1] });
-    } else msg.compare = c.preset === "default" ? "previous" : c.preset;
-    try {
-      this._history = await this._hass.callWS(msg);
-    } catch (err) {
-      this._error = errText(err);
-    }
-    this._render();
-  }
-
-  async _loadChart() {
-    const p = this._period();
-    const want = p.start + "/" + p.end;
-    this._chartFor = want;
-    try {
-      const res = await this._hass.callWS({ type: "underfloor_heating/chart", start: p.start, end: p.end });
-      if (this._chartFor === want) this._hchart = res; // a slower answer for an older period is dropped
-    } catch (err) {
-      if (this._chartFor === want) this._hchart = { error: errText(err) };
-    }
-    this._render();
-  }
-
-  _axis(t0, t1) {
-    const span = t1 - t0, days = span / 86400;
-    const marks = [];
-    if (days <= 1.05) {
-      for (let h = 0; h <= 24; h += 6) marks.push([t0 + h * 3600, h === 24 ? "24:00" : String(h).padStart(2, "0") + ":00"]);
-    } else {
-      const every = days <= 10 ? 1 : days <= 20 ? 2 : days <= 45 ? 5 : 7;
-      const d = new Date(t0 * 1000); d.setHours(0, 0, 0, 0);
-      for (let k = 0; d.getTime() / 1000 <= t1; d.setDate(d.getDate() + 1), k++) {
-        if (k % every) continue;
-        marks.push([d.getTime() / 1000, d.toLocaleDateString([], { weekday: "short", day: "numeric" })]);
-      }
-    }
-    return marks.filter(([t]) => t >= t0 && t <= t1)
-      .map(([t, label], i) => { const p = ((t - t0) / span) * 100; return `<span${i % 2 ? ' class="alt"' : ""} style="left:${p.toFixed(2)}%;transform:${p < 2 ? "none" : p > 98 ? "translateX(-100%)" : "translateX(-50%)"}">${label}</span>`; }).join("");
-  }
-
-  _timeline(h) {
+  /** When each loop was open: one lane per loop, grouped by room; the earlier period as a faint strip under it. */
+  _tlChart(h, label) {
+    const P = UnderfloorHeatingPage;
     const cfg = this._settings;
-    if (!cfg) return "";
-    const t0 = h.start_t, t1 = h.end_t, span = t1 - t0 || 1;
     const loops = Object.values(cfg.loops).sort((a, b) => a.n - b.n);
-    const row = (l) => {
-      const spans = h.timeline[String(l.n)] || [];
-      const hours = spans.reduce((a, [s, e]) => a + (e - s), 0) / 3600;
-      return `<div class="tlrow"><div class="small">${esc(fullName(l))}</div><div class="tlstrip">${spans.map(([s, e]) =>
-        `<span style="left:${(((s - t0) / span) * 100).toFixed(2)}%;width:${Math.max(((e - s) / span) * 100, 0.3).toFixed(2)}%" title="${esc(hhmm(s))}–${esc(hhmm(e))}"></span>`).join("")}</div><div class="num">${hours.toFixed(1)} h</div></div>`;
-    };
+    const shift = label && h.base_timeline ? h.start_t - h.base_start_t : 0;
+    const base = label && h.base_timeline ? Object.fromEntries(Object.entries(h.base_timeline).map(([n, sp]) => [n, sp.map(([a, b]) => [a + shift, b + shift])])) : null;
+    const spans = (n) => h.timeline[String(n)] || [];
+    const isOpen = (sp, t) => (sp || []).some(([a, b]) => t >= a && t < b);
+    const hours = (sp, w) => (sp || []).reduce((s, [a, b]) => s + Math.max(0, Math.min(b, w.t1) - Math.max(a, w.t0)), 0) / 3600;
     const rooms = Object.values(cfg.rooms || {}).filter((r) => r.order.length > 1);
     const inGroup = new Set(rooms.flatMap((r) => r.order));
-    const parts = rooms.map((r) => `<div class="tlhead">${esc(r.name)} · up to ${r.most_open} at once</div>${r.order.map((n) => row(cfg.loops[String(n)])).join("")}`);
+    const groups = rooms.map((r) => [`${r.name} · up to ${r.most_open} at once`, r.order.map((n) => cfg.loops[String(n)]).filter(Boolean)]);
     const rest = loops.filter((l) => !inGroup.has(l.n));
-    if (rest.length) parts.push(`${rooms.length ? `<div class="tlhead">Shared and single loops</div>` : ""}${rest.map(row).join("")}`);
-    return `<div class="tl">${parts.join("")}<div class="tlax" style="position:relative;height:14px;display:block">${this._axis(t0, t1)}</div></div>
-      <div class="legend"><span><i class="sw box" style="background:var(--c-return)"></i>Open</span><span><i class="sw box" style="background:var(--raised)"></i>Closed</span></div>`;
+    if (rest.length) groups.push([rooms.length ? "Shared and single loops" : "", rest]);
+    const lane = (l, w) => `<div class="ck-lane"><span class="ln" title="${esc(fullName(l))}"><span class="lf">${esc(fullName(l))}</span><span class="ls">L${l.n}</span></span><svg viewBox="0 0 1000 12" preserveAspectRatio="none" aria-hidden="true">${
+      P._lane(spans(l.n), w, "var(--c-return)", base ? "top" : "all")}${base ? P._lane(base[String(l.n)], w, "var(--muted)", "was") : ""}</svg></div>`;
+    return this._ck.html("tl", {
+      start: h.start_t, end: h.end_t, min: Math.min(3 * 3600, h.end_t - h.start_t), cls: "tlk",
+      summary: (w) => {
+        const shown = loops.filter((l) => !w.hidden.has(String(l.n)));
+        if (!shown.length) return "";
+        return `Open over what is shown: ${shown.map((l) => `${l.n} · ${f1(hours(spans(l.n), w))} h`).join(", ")}`;
+      },
+      latest: " · latest",
+      readout: (t, w) => ({
+        t, time: P._when(t),
+        vals: loops.filter((l) => !w.hidden.has(String(l.n))).map((l) => {
+          const open = isOpen(spans(l.n), t);
+          return { k: fullName(l), v: open ? "open" : "closed", was: base ? (isOpen(base[String(l.n)], t) ? "open" : "closed") : null, swc: "sw box", sw: `background:${open ? "var(--c-return)" : "var(--raised)"}` };
+        }),
+        tail: base ? `was = ${P._when(t - shift)}` : "",
+      }),
+      snapLabel: (t) => P._when(t),
+      panels: (w) => groups.map(([title, ls]) => {
+        const shown = ls.filter((l) => !w.hidden.has(String(l.n)));
+        return shown.length ? `${title ? `<div class="ck-pt">${esc(title)}</div>` : ""}<div class="ck-lanes">${shown.map((l) => lane(l, w)).join("")}</div>` : "";
+      }).join("") || `<div class="ck-p" style="height:60px"><div class="ck-empty">Every loop is hidden. Turn one on below.</div></div>`,
+      legend: loops.map((l) => ({ id: String(l.n), label: fullName(l), swc: "sw box", sw: "background:var(--c-return)" })),
+      extras: base ? `<span class="small lgk"><i class="sw tint"></i>thin strip: ${esc(label)}</span>` : "",
+    });
   }
 
-  _mchart(hc) {
-    const key = "mani";
-    const maxSpan = Math.max(hc.step, Math.round((hc.end - hc.start) / 60 / hc.step) * hc.step);
-    const minSpan = Math.min(Math.max(30, 30 * hc.step), maxSpan);
-    const view = this._views[key] || { span: maxSpan, off: 0 };
-    const span = Math.min(Math.max(view.span, minSpan), maxSpan);
-    const t1 = hc.end - view.off * 60, t0 = t1 - span * 60;
-    const pts = hc.points.filter((p) => p.t >= t0 && p.t <= t1 + hc.step * 60);
-    const nav = `<div class="seg zoom" role="group" aria-label="Move and zoom the chart">
-      <button data-act="chart-nav" data-v="back:${key}" aria-label="Earlier" ${view.off >= maxSpan - span - 0.5 ? "disabled" : ""}>‹</button>
-      <button data-act="chart-nav" data-v="out:${key}" aria-label="Zoom out" ${span >= maxSpan ? "disabled" : ""}>−</button>
-      <button data-act="chart-nav" data-v="in:${key}" aria-label="Zoom in" ${span <= minSpan ? "disabled" : ""}>+</button>
-      <button data-act="chart-nav" data-v="fwd:${key}" aria-label="Later" ${view.off <= 0.5 ? "disabled" : ""}>›</button></div>`;
-    const note = hc.step > 1 ? `One point every ${hc.step} min. Zoom in for the shape.` : "Supply after the mixing valve, and the common return.";
-    const top = `<div class="bc-top"><span class="small">${note}</span><div class="bc-ctl">${nav}</div></div>`;
-    if (!pts.length) return `<div class="bc">${top}<div class="empty">No readings recorded for this period. Home Assistant keeps raw readings for its recorder's retention, about 10–30 days.</div></div>`;
-    let lo = 99, hi = 0;
-    for (const p of pts) for (const v of [p.sup, p.ret]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-    lo = Math.floor((lo - 1) / 5) * 5; hi = Math.ceil((hi + 1) / 5) * 5;
-    const H = 160, X = (t) => ((t - t0) / (span * 60)) * 1000, Y = (v) => H - ((v - lo) / (hi - lo || 1)) * H;
-    const line = (k) => { let d = "", pen = false; for (const p of pts) { if (p[k] == null) { pen = false; continue; } d += (pen ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p[k]).toFixed(1) + " "; pen = true; } return d.trim(); };
-    const ticks = []; for (let v = lo; v <= hi; v += 5) ticks.push(v);
-    const hidden = this._s.hidden;
-    const pump = [];
-    let ps = null;
-    for (const p of pts.concat([{ t: t1 + 1, pump: false }])) {
-      if (p.pump && ps == null) ps = p.t - hc.step * 60;
-      if (!p.pump && ps != null) { pump.push(`<span class="mc-pump" style="left:${Math.max(0, X(ps) / 10).toFixed(2)}%;width:${Math.max(0.3, (X(p.t) - X(ps)) / 10).toFixed(2)}%"></span>`); ps = null; }
-    }
-    const chip = (k, label, sw) => `<button class="lg${hidden.has(k) ? " off" : ""}" aria-pressed="${!hidden.has(k)}" data-act="series" data-v="${k}">${sw}${label}</button>`;
-    const pumpOn = this._data?.pump?.plug;
-    return `<div class="bc">${top}
-      <div class="bc-stack" data-chart="${key}" data-full="${maxSpan}" data-max="${maxSpan}" data-min="${minSpan}">
-        <div class="bc-pt">Manifold · °C</div>
-        <div class="bc-p" style="height:${H}px">
-          ${ticks.map((v) => `<div class="ylab" style="top:${((Y(v) / H) * 100).toFixed(2)}%">${v}°</div>`).join("")}
-          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">
-            ${ticks.map((v) => `<line x1="0" x2="1000" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
-            <path d="${line("ret")}" fill="none" stroke-opacity="${hidden.has("ret") ? 0 : 1}" stroke="var(--c-return)" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>
-            <path d="${line("sup")}" fill="none" stroke-opacity="${hidden.has("sup") ? 0 : 1}" stroke="var(--c-flow)" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>
-          </svg>${pumpOn && !hidden.has("pump") ? pump.join("") : ""}
-        </div>
-        <div class="bc-xax">${this._axis(t0, t1)}</div>
-      </div>
-      <div class="legend"><span class="small lg-hint">Show:</span>${chip("sup", "Supply", '<i class="sw" style="background:var(--c-flow)"></i>')}${chip("ret", "Return", '<i class="sw" style="background:var(--c-return)"></i>')}${
-        pumpOn ? chip("pump", "Manifold pump on", '<i class="sw box" style="background:var(--c-return)"></i>') : ""}
-        <span class="charthint">${view.off || view.span !== maxSpan ? `<button class="btn sm quiet" data-act="chart-reset" data-v="${key}">Show whole period</button>` : "‹ › to move, − + to zoom · or drag the chart"}</span></div></div>`;
+  /** Supply and return after the mixing valve, the pump under them; the earlier period as faint lines. */
+  _maniChart(hc, label) {
+    const P = UnderfloorHeatingPage;
+    const cur = P._dense(hc, ["sup", "ret"]);
+    const c = label && hc.compare ? hc.compare : null;
+    const shift = c ? hc.start - c.start : 0;
+    const was = c ? P._dense(c, ["sup", "ret"], shift) : null;
+    const pumpOn = this._hasPump();
+    const half = cur.S / 2;
+    const val = (pts, t) => ChartKit.at(pts, t, half * 1.01)?.[1] ?? null;
+    const T = (x) => (typeof x === "number" ? `${f1(x)} °C` : "—");
+    const runs = (d, t) => d.pump.some(([a, b]) => t >= a && t < b);
+    const colour = { sup: "var(--c-flow)", ret: "var(--c-return)" };
+    const H = 180;
+    return this._ck.html("mani", {
+      start: hc.start, end: hc.end, min: Math.min(Math.max(3600, 30 * cur.S), hc.end - hc.start),
+      summary: (w) => {
+        const s = ChartKit.seen(cur.pts.sup, w), r = ChartKit.seen(cur.pts.ret, w);
+        if (!s.length && !r.length) return "No readings recorded here. Home Assistant keeps raw readings for its recorder's retention, about 10–30 days.";
+        const rng = (xs) => `${f1(Math.min(...xs))}–${f1(Math.max(...xs))} °C`;
+        const pumpH = pumpOn ? cur.pump.reduce((a, [x, y]) => a + Math.max(0, Math.min(y, w.t1) - Math.max(x, w.t0)), 0) / 3600 : null;
+        return [s.length ? `Supply ${rng(s)}` : null, r.length ? `return ${rng(r)}` : null, pumpH != null ? `pump on ${f1(pumpH)} h` : null,
+          cur.S > 60 ? `one point every ${cur.S / 60} min` : null].filter(Boolean).join(" · ");
+      },
+      latest: " · latest",
+      readout: (t, w) => {
+        const at = (ChartKit.at(cur.pts.sup, t) || [t])[0];
+        const vals = ["sup", "ret"].filter((k) => !w.hidden.has(k)).map((k) => ({ k: k === "sup" ? "Supply" : "Return", v: T(val(cur.pts[k], at)),
+          was: was ? T(val(was.pts[k], at)).replace(" °C", "") : null, swc: "sw", sw: `background:${colour[k]}` }));
+        if (pumpOn && !w.hidden.has("pump")) vals.push({ k: "Pump", v: runs(cur, at) ? "on" : "off", was: was ? (runs(was, at) ? "on" : "off") : null, swc: "sw box", sw: "background:var(--c-return)" });
+        return { t: at, time: P._when(at - half), vals, tail: was ? `was = ${P._when(at - half - shift)}` : "" };
+      },
+      snapLabel: (t) => P._when(t),
+      panels: (w) => {
+        const keys = ["ret", "sup"].filter((k) => !w.hidden.has(k));
+        const values = keys.flatMap((k) => [...ChartKit.seen(cur.pts[k], w), ...(was ? ChartKit.seen(was.pts[k], w) : [])]);
+        const sc = P._tScale(values, H);
+        const faint = was ? keys.map((k) => `<path d="${ChartKit.path(was.pts[k], w, sc.y)}" fill="none" stroke="${colour[k]}" stroke-opacity=".35" stroke-width="1.25" vector-effect="non-scaling-stroke"></path>`).join("") : "";
+        const lines = keys.map((k) => `<path d="${ChartKit.path(cur.pts[k], w, sc.y)}" fill="none" stroke="${colour[k]}" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>`).join("");
+        const empty = values.length ? "" : `<div class="ck-empty">${keys.length ? "No readings recorded here." : "Both lines are hidden. Turn one on below."}</div>`;
+        const pump = pumpOn && !w.hidden.has("pump") ? `<div class="ck-lanes"><div class="ck-lane"><span class="ln" title="Manifold pump on">Pump</span><svg viewBox="0 0 1000 12" preserveAspectRatio="none" aria-hidden="true">${
+          P._lane(cur.pump, w, "var(--c-return)", was ? "top" : "all")}${was ? P._lane(was.pump, w, "var(--muted)", "was") : ""}</svg></div></div>` : "";
+        return `<div class="ck-p" style="height:${H}px">${ChartKit.ylabs(sc.ticks, P._deg)}
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${faint}${lines}</svg>${empty}</div>${pump}`;
+      },
+      legend: [{ id: "sup", label: "Supply", swc: "sw", sw: `background:${colour.sup}` }, { id: "ret", label: "Return", swc: "sw", sw: `background:${colour.ret}` },
+        ...(pumpOn ? [{ id: "pump", label: "Manifold pump on", swc: "sw box", sw: "background:var(--c-return)" }] : [])],
+      extras: was ? `<span class="small lgk">faint lines: ${esc(label)}</span>` : "",
+    });
   }
 
-  _bars(days, value, base, unit, top0) {
-    if (!days.length) return `<div class="empty">No days recorded in this range yet.</div>`;
-    const vals = days.map(value);
-    const max = Math.max(top0, base || 0, ...vals.map((v) => v || 0));
-    const top = Math.ceil(max / 5) * 5 || 5;
-    return `<div class="daysscroll" style="--n:${days.length}"><div class="chart"><div class="bars">${[top, top / 2, 0].map((v) => `<div class="ylab" style="top:${100 - (v / top) * 100}%">${v}</div>`).join("")}${days.map((d, i) => {
-      const v = vals[i];
-      return `<div class="day">${base != null ? `<div class="stack" style="height:${(base / top) * 100}%" title="Comparison: ${f1(base)} ${unit} a day"><div style="flex:1;background:var(--c-base)"></div></div>` : ""}
-        <div class="stack" style="height:${((v || 0) / top) * 100}%" title="${v == null ? "—" : f1(v)} ${unit}"><div style="flex:1;background:var(--c-return)"></div></div></div>`;
-    }).join("")}</div><div class="days">${days.map((d) => `<div>${dOf(d.date).toLocaleDateString([], { weekday: "short", day: "numeric" })}</div>`).join("")}</div></div></div>`;
+  /** A figure a day as bars, the earlier period's day beside each one. */
+  _dayChart(key, h, label, { value, unit, title, empty }) {
+    const P = UnderfloorHeatingPage;
+    const tz = this._tz(), today = this._today();
+    const dates = [];
+    for (let d = h.range[0]; d <= h.range[1] && dates.length < 400; d = addDays(d, 1)) dates.push(d);
+    const mine = Object.fromEntries(h.days.map((d) => [d.date, d]));
+    const theirs = label && h.base_range ? Object.fromEntries((h.base_days || []).map((d) => [d.date, d])) : null;
+    const D = dates.map((iso, i) => {
+      const wasIso = theirs ? addDays(h.base_range[0], i) : null;
+      return { iso, t: dayAt(iso, 12, tz), v: mine[iso] ? value(mine[iso]) : null, wasIso, was: wasIso && theirs[wasIso] ? value(theirs[wasIso]) : null };
+    });
+    const start = dayAt(dates[0], 0, tz), end = dayAt(addDays(dates[dates.length - 1], 1), 0, tz);
+    const inWin = (w) => D.filter((d) => d.t >= w.t0 && d.t <= w.t1);
+    const pick = (t, w) => { const list = inWin(w); return list.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), list[list.length - 1] || D[D.length - 1]); };
+    const fmt = (x) => (typeof x === "number" ? `${f1(x)} ${unit}` : "—");
+    const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+    return this._ck.html(key, {
+      start, end, unit: 86400, min: Math.min(2 * 86400, end - start),
+      summary: (w) => {
+        const W = inWin(w);
+        const mineV = W.map((d) => d.v).filter((x) => typeof x === "number");
+        if (!mineV.length) return "No days recorded here yet.";
+        const wasV = theirs ? W.map((d) => d.was).filter((x) => typeof x === "number") : [];
+        return `${f1(avg(mineV))} ${unit} a day over ${mineV.length} ${mineV.length === 1 ? "day" : "days"}${wasV.length ? ` · was ${f1(avg(wasV))}` : ""}`;
+      },
+      latest: "",
+      readout: (t, w) => {
+        const d = pick(t, w);
+        const showWas = !!theirs && !w.hidden.has("was");
+        return { t: d.t, time: `${dayLabel(new Date(d.t * 1000))}${d.iso === today ? " · today so far" : ""}`,
+          vals: w.hidden.has("v") ? [] : [{ k: title, v: fmt(d.v), was: showWas ? (typeof d.was === "number" ? f1(d.was) : "—") : null, swc: "sw box", sw: "background:var(--c-return)" }],
+          tail: showWas && d.wasIso ? `was = ${dayLabelY(dOf(d.wasIso))}` : "" };
+      },
+      snaps: (w) => inWin(w).map((d) => d.t),
+      snapLabel: (t) => dayLabel(new Date(t * 1000)),
+      panels: (w) => {
+        const W = inWin(w);
+        const showV = !w.hidden.has("v"), showB = !!theirs && !w.hidden.has("was");
+        const vals = W.flatMap((d) => [showV ? d.v : null, showB ? d.was : null]).filter((x) => typeof x === "number");
+        const top = Math.max(5, Math.ceil(Math.max(0, ...vals) / 5) * 5);
+        const H = 150, y = (x) => H - (Math.max(0, x) / top) * H;
+        const ticks = [top, top / 2, 0].map((v) => ({ v, y: y(v), top: `${((y(v) / H) * 100).toFixed(2)}%` }));
+        const slot = (86400 / w.span) * 1000;
+        const both = showV && showB;
+        const bw = both ? slot * 0.34 : slot * 0.6, gap = slot * 0.04;
+        const bar = (x, v, fill) => (typeof v === "number" && v > 0 ? `<rect x="${x.toFixed(1)}" y="${y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - y(v)).toFixed(1)}" fill="${fill}"></rect>` : "");
+        const bars = W.map((d) => {
+          const cx = w.x(d.t);
+          return (showV ? bar(both ? cx - bw - gap / 2 : cx - bw / 2, d.v, d.t === w.at ? "var(--accent)" : "var(--c-return)") : "")
+            + (showB ? bar(both ? cx + gap / 2 : cx - bw / 2, d.was, "var(--c-base)") : "");
+        }).join("");
+        return `<div class="ck-p" style="height:${H}px">${ChartKit.ylabs(ticks, (v) => (v ? String(v) : "0"))}
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(ticks)}${bars}</svg>${vals.length ? "" : `<div class="ck-empty">${esc(showV || showB ? empty : "Both are hidden. Turn one on below.")}</div>`}</div>`;
+      },
+      legend: [{ id: "v", label: `${title} · ${unit}`, swc: "sw box", sw: "background:var(--c-return)" }, ...(theirs ? [{ id: "was", label: label.split(" · ")[0], swc: "sw box", sw: "background:var(--c-base)" }] : [])],
+    });
   }
 
   _historyTab() {
-    const h = this._history;
-    const toolbar = this._pickerBar();
-    if (!h) return `<main>${toolbar}<div class="empty">Loading history…</div></main>`;
+    const v = this._xv("hx");
+    const toolbar = this._hxToolbar();
+    const msgs = this._hxMsgs();
+    if (!msgs) return `<main>${toolbar}<div class="band"><div class="empty">Pick a first day on or before the last day.</div></div></main>`;
+    const roll = this._rolls(v);
+    const ha = this._need("hist", msgs.hist, roll);
+    const ca = this._need("chart", msgs.chart, roll);
+    if (!ha) return `<main>${toolbar}<div class="empty">Loading history…</div></main>`;
+    if (ha.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(ha.error)}</div></div></main>`;
+    const h = ha.data;
     const cfg = this._settings;
-    const br = h.base_range, k = h.kpis, b = h.base_kpis;
-    const period = fmtRange(h.range[0], h.range[1]);
-    const cmpNote = br ? `Compared with ${fmtRange(br[0], br[1])}${h.compare === "previous" ? ", the same number of days just before" : ""}, averaged per day.` : "No comparison: the numbers below are this period only.";
+    const k = h.kpis, b = v.compare ? h.base_kpis : null;
+    const label = v.compare && h.base_range ? this._cmpLabel("hx") : "";
+    const period = h.span === "24h" ? "last 24 h" : fmtRange(h.range[0], h.range[1]);
+    const est = (what) => (label ? `<span class="est">${what}: ${esc(label)}</span>` : "");
     const sections = [];
-    sections.push(`<div class="small cmpnote">${esc(cmpNote)}</div>`);
-    sections.push(`<section><div class="sl">When each loop was open · ${esc(period)}</div><div class="band">${this._timeline(h)}</div></section>`);
-    const hc = this._hchart;
-    const chart = !hc ? `<div class="empty">Loading the chart…</div>` : hc.error ? `<div class="empty">The chart could not be loaded: ${esc(hc.error)}</div>` : this._mchart(hc);
-    sections.push(`<section><div class="sl">Manifold temperatures · ${esc(period)}</div><div class="band">${chart}</div></section>`);
+    if (cfg) sections.push(`<section><div class="sl">When each loop was open · ${esc(period)}${est("thin strip")}</div><div class="band">${this._tlChart(h, label)}</div></section>`);
+    const chart = !ca ? `<div class="empty">Loading the chart…</div>` : ca.error ? `<div class="empty">The chart could not be loaded: ${esc(ca.error)}</div>` : this._maniChart(ca.data, label);
+    sections.push(`<section><div class="sl">Manifold temperatures · ${esc(period)}${est("faint lines")}</div><div class="band">${chart}</div></section>`);
 
-    const kwhBars = this._bars(h.days, (d) => d.kwh, b?.kwh_per_day ?? null, "kWh", 5);
-    const was = (v, w, unit) => (w == null ? "" : ` · was ${f1(w)} ${unit}`);
-    const heat = `<section><div class="sl">Heat into the floor <span class="est">≈ estimate · kWh per day${k.kwh_per_day != null ? " · " + f1(k.kwh_per_day) + " a day" + was(k.kwh_per_day, b?.kwh_per_day, "") : ""}</span></div><div class="band">${
-      this._data?.calibrated === false ? `<div class="empty">Calibrate flow to estimate the heat. Rotameter readings give each loop's flow.</div>` : kwhBars}${
-      b ? `<div class="legend"><span><i class="sw box" style="background:var(--c-return)"></i>This period</span><span><i class="sw box" style="background:var(--c-base)"></i>Comparison, per day</span></div>` : ""}</div></section>`;
+    const was = (w, unit) => (w == null ? "" : ` · was ${f1(w)}${unit}`);
+    const heat = `<section><div class="sl">Heat into the floor <span class="est">≈ estimate · kWh per day${k.kwh_per_day != null ? " · " + f1(k.kwh_per_day) + " a day" + was(b?.kwh_per_day, "") : ""}</span></div><div class="band">${
+      this._data?.calibrated === false ? `<div class="empty">Calibrate flow to estimate the heat. Rotameter readings give each loop's flow.</div>`
+        : this._dayChart("heat", h, label, { value: (d) => d.kwh, unit: "kWh", title: "Heat", empty: "No heat recorded on these days yet." })}</div></section>`;
     const pumpHours = this._data?.pump?.plug
-      ? `<section><div class="sl">Manifold pump · hours per day <span class="est">${f1(k.pump_hours)} h a day${was(k.pump_hours, b?.pump_hours, "h")}</span></div><div class="band">${this._bars(h.days, (d) => d.pump_min / 60, b?.pump_hours ?? null, "h", 4)}<div class="small note">Runs only while a loop is open.</div></div></section>` : "";
+      ? `<section><div class="sl">Manifold pump · hours per day <span class="est">${f1(k.pump_hours)} h a day${was(b?.pump_hours, " h")}</span></div><div class="band">${
+        this._dayChart("pumph", h, label, { value: (d) => d.pump_min / 60, unit: "h", title: "Pump ran", empty: "The pump has not run on these days." })}<div class="small note">Runs only while a loop is open.</div></div></section>` : "";
     sections.push(pumpHours ? `<div class="split">${heat}${pumpHours}</div>` : heat);
 
     if (cfg) {
@@ -2448,13 +2813,15 @@ class UnderfloorHeatingPage extends HTMLElement {
     }
 
     const log = [...h.log].reverse();
+    const oneDay = h.range[0] === h.range[1];
     const logRows = log.length ? log.slice(0, this._s.allLog ? log.length : 8).map((e) =>
-      `<div class="row log"><span class="time">${h.range[0] === h.range[1] ? hhmm(e.t) : new Date(e.t * 1000).toLocaleDateString([], { weekday: "short", day: "numeric" }) + " " + hhmm(e.t)}</span><div class="grow"><div>${esc(e.what)}</div><div class="sub">${esc(e.why)}</div></div></div>`).join("")
+      `<div class="row log"><span class="time">${oneDay ? hhmm(e.t) : new Date(e.t * 1000).toLocaleDateString([], { weekday: "short", day: "numeric" }) + " " + hhmm(e.t)}</span><div class="grow"><div>${esc(e.what)}</div><div class="sub">${esc(e.why)}</div></div></div>`).join("")
       : `<div class="row"><div class="grow small">Nothing moved in this range.</div></div>`;
     const more = log.length > 8 ? `<div class="row"><div class="grow small">${this._s.allLog ? log.length : 8} of ${log.length} entries</div><button class="btn sm quiet" data-act="all-log">${this._s.allLog ? "Show fewer" : "Show all"}</button></div>` : "";
     sections.push(`<section><div class="sl">Why loops moved · ${esc(period)} <span class="est">— also in the Home Assistant logbook</span></div><div class="band">${logRows}${more}</div></section>`);
     return `<main>${toolbar}${sections.join("")}</main>`;
   }
+
 
 
 

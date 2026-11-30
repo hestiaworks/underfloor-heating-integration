@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import asdict, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -210,43 +210,106 @@ def _timeline(store, start: float, end: float) -> dict[str, list[list[float]]]:
     return out
 
 
+SPANS = {"24h": 1, "7d": 7, "30d": 30}
+YEAR = timedelta(days=364)  # last year, on the same weekday
+
+
+def compare_window(kind: str, start: datetime, end: datetime, first: date | None = None,
+                   last: date | None = None) -> tuple[datetime, datetime]:
+    """The window a chart is compared with, as long as this one, so its buckets line up after a shift.
+
+    A rolling window (no days) moves back by its own length, or by 364 days for last year. A range
+    of days moves back by whole local days, so a day starts at midnight in both.
+    """
+    if first is None or last is None:
+        shift = (end - start) if kind == "previous" else YEAR
+        return start - shift, end - shift
+    days = (last - first).days + 1 if kind == "previous" else YEAR.days
+    c_start = dt_util.start_of_local_day(first - timedelta(days=days))
+    return c_start, c_start + (end - start)
+
+
+def _period(msg) -> tuple[date, date, datetime, datetime, bool] | None:
+    """What a history or chart question covers: its days, its start and end, and whether it rolls.
+
+    `span` 24h is the last 24 hours up to now; 7d and 30d are that many days up to today; otherwise
+    `start` and `end` name the days. Days are Home Assistant's.
+    """
+    today = dt_util.now().date()
+    span = msg.get("span")
+    if span == "24h":
+        end = dt_util.now().replace(second=0, microsecond=0)
+        start = end - timedelta(days=1)
+        return dt_util.as_local(start).date(), today, start, end, True
+    if span in SPANS:
+        first, last = today - timedelta(days=SPANS[span] - 1), today
+    elif "start" in msg and "end" in msg:
+        first, last = sorted((min(msg["start"], today), min(msg["end"], today)))
+    else:
+        return None
+    start, end = local_range(first, last)
+    return first, last, start, end, False
+
+
+def _day(d) -> dict[str, Any]:
+    return {"date": d.date, "open_min": {str(k): v for k, v in d.open_min.items()}, "pump_min": d.pump_min, "kwh": d.kwh}
+
+
+_RANGE = {
+    vol.Optional("span"): vol.In(list(SPANS)),
+    vol.Optional("start"): _iso, vol.Optional("end"): _iso,
+}
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({
     vol.Required("type"): "underfloor_heating/history",
-    vol.Required("start"): _iso, vol.Required("end"): _iso,
-    vol.Optional("compare"): vol.Any(None, vol.In(["previous", "custom", "none"])),
+    **_RANGE,
+    vol.Optional("compare"): vol.Any(None, vol.In(["previous", "last_year", "custom", "none"])),
     vol.Optional("compare_start"): _iso, vol.Optional("compare_end"): _iso,
 })
 @websocket_api.async_response
 async def ws_history(hass, connection, msg) -> None:
     store = _runtime(hass).store
     today = dt_util.now().date()
-    start, end = sorted((min(msg["start"], today), min(msg["end"], today)))
+    period = _period(msg)
+    if period is None:
+        connection.send_error(msg["id"], "invalid_format", "Ask for a span, or a start and an end day")
+        return
+    start, end, t0, t1, rolling = period
     compare = msg.get("compare", "previous") or "none"
-    if compare == "previous":
-        span = (end - start).days + 1
-        base = (start - timedelta(days=span), start - timedelta(days=1))
+    if compare in ("previous", "last_year"):
+        b0, b1 = compare_window(compare, t0, t1, *(() if rolling else (start, end)))
+        if rolling:  # the days the earlier 24 hours touch
+            base = (dt_util.as_local(b0).date(), dt_util.as_local(b1).date())
+        else:
+            shift = timedelta(days=(end - start).days + 1) if compare == "previous" else YEAR
+            base = (start - shift, end - shift)
     elif compare == "custom":
         if "compare_start" not in msg or "compare_end" not in msg:
             connection.send_error(msg["id"], "invalid_format", "A custom comparison needs compare_start and compare_end")
             return
         base = tuple(sorted((min(msg["compare_start"], today), min(msg["compare_end"], today))))
+        b0 = dt_util.start_of_local_day(base[0])
+        b1 = b0 + (t1 - t0)
     else:
-        compare, base = "none", None
+        compare, base, b0, b1 = "none", None, None, None
 
     def days_in(a: date, b: date) -> list:
         return [store.days[k] for k in sorted(store.days) if a.isoformat() <= k <= b.isoformat()]
 
     current = days_in(start, end)
     base_days = days_in(*base) if base else []
-    t0, t1 = local_range(start, end)
     connection.send_result(msg["id"], {
-        "range": [start.isoformat(), end.isoformat()], "compare": compare,
+        "range": [start.isoformat(), end.isoformat()], "compare": compare, "span": msg.get("span"),
         "base_range": [base[0].isoformat(), base[1].isoformat()] if base else None,
-        "days": [{"date": d.date, "open_min": {str(k): v for k, v in d.open_min.items()},
-                  "pump_min": d.pump_min, "kwh": d.kwh} for d in current],
+        "days": [_day(d) for d in current],
         "kpis": _kpis(current) or {"kwh_per_day": None, "pump_hours": 0, "open_hours": {}},
         "base_kpis": _kpis(base_days) if base else None,
+        # The earlier days one for one with this period's, and when each loop was open then.
+        "base_days": [_day(d) for d in base_days],
+        "base_timeline": _timeline(store, b0.timestamp(), b1.timestamp()) if base else None,
+        "base_start_t": b0.timestamp() if base else None, "base_end_t": b1.timestamp() if base else None,
         "log": [asdict(e) for e in store.log if t0.timestamp() <= e.t <= t1.timestamp()],
         "timeline": _timeline(store, t0.timestamp(), t1.timestamp()),
         "start_t": t0.timestamp(), "end_t": t1.timestamp(),
@@ -254,21 +317,34 @@ async def ws_history(hass, connection, msg) -> None:
     })
 
 
+async def _compared(hass, ids, kind, start, end, first=None, last=None) -> dict[str, Any] | None:
+    """The earlier window's points, on as many buckets of the same width as this window's."""
+    if not kind:
+        return None
+    c_start, c_end = compare_window(kind, start, end, first, last)
+    points, step = await chart_for_period(hass, ids, c_start, c_end)
+    return {"kind": kind, "start": c_start.timestamp(), "end": c_end.timestamp(), "step": step, "points": points}
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({
-    vol.Required("type"): "underfloor_heating/chart", vol.Required("start"): _iso, vol.Required("end"): _iso,
+    vol.Required("type"): "underfloor_heating/chart", **_RANGE,
+    vol.Optional("compare"): vol.Any(None, vol.In(["previous", "last_year"])),
 })
 @websocket_api.async_response
 async def ws_chart(hass, connection, msg) -> None:
     runtime = _runtime(hass)
     cfg = runtime.store.config
-    today = dt_util.now().date()
-    first, last = sorted((min(msg["start"], today), min(msg["end"], today)))
-    start, end = local_range(first, last)
+    period = _period(msg)
+    if period is None:
+        connection.send_error(msg["id"], "invalid_format", "Ask for a span, or a start and an end day")
+        return
+    first, last, start, end, rolling = period
     ids = {"sup": cfg.supply, "ret": cfg.ret, "pump": cfg.settings.pump_plug}
     points, step = await chart_for_period(hass, ids, start, end)
+    compare = await _compared(hass, ids, msg.get("compare"), start, end, *(() if rolling else (first, last)))
     connection.send_result(msg["id"], {"start": start.timestamp(), "end": end.timestamp(), "step": step,
-                                       "points": points})
+                                       "points": points, "compare": compare})
 
 
 def _bad(message: str, *path) -> vol.Invalid:
@@ -375,18 +451,30 @@ async def ws_ask_check(hass, connection, msg) -> None:
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/ask/chart",
-                                  vol.Required("hours"): vol.In([6, 24, 72])})
+                                  vol.Optional("hours"): vol.In([6, 24, 72]),
+                                  vol.Optional("start"): _iso, vol.Optional("end"): _iso,
+                                  vol.Optional("compare"): vol.Any(None, vol.In(["previous", "last_year"]))})
 @websocket_api.async_response
 async def ws_ask_chart(hass, connection, msg) -> None:
-    """Supply, return and what the boiler was asked, over the last hours."""
+    """Supply, return and what the boiler was asked, over the last hours or the days picked."""
     runtime = _runtime(hass)
     cfg = runtime.store.config
-    end = dt_util.now().replace(second=0, microsecond=0)
-    start = end - timedelta(hours=msg["hours"])
+    days: tuple = ()
+    if "hours" in msg:
+        end = dt_util.now().replace(second=0, microsecond=0)
+        start = end - timedelta(hours=msg["hours"])
+    elif "start" in msg and "end" in msg:
+        today = dt_util.now().date()
+        days = tuple(sorted((min(msg["start"], today), min(msg["end"], today))))
+        start, end = local_range(*days)
+    else:
+        connection.send_error(msg["id"], "invalid_format", "Ask for hours, or a start and an end day")
+        return
     ids = {"sup": cfg.supply, "ret": cfg.ret, "ask": runtime.coordinator._ask_ids().get("asked")}
     points, step = await chart_for_period(hass, ids, start, end)
+    compare = await _compared(hass, ids, msg.get("compare"), start, end, *days)
     connection.send_result(msg["id"], {"start": start.timestamp(), "end": end.timestamp(), "step": step,
-                                       "points": points})
+                                       "points": points, "compare": compare})
 
 
 @websocket_api.require_admin

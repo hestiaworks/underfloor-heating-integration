@@ -32,21 +32,59 @@
     settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, flow_one: {}, flow_all: {}, cal_loop: 1, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, floor_margin: 4, ask_mode: "auto", ask_fixed: null, ask_days: 3, ask_max: 55, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
     supply: "sensor.under_floor_heating_temperature_supply", ret: "sensor.under_floor_heating_temperature_return",
   };
-  // A week of history: loops 1 and 6 open most days, the pump with them.
-  const iso = (dAgo) => { const d = new Date(Date.now() - dAgo * 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-  const t0 = midnight.getTime() / 1000 - 6 * 86400, t1 = now;
-  const days = [6, 5, 4, 3, 2, 1, 0].map((a, i) => ({ date: iso(a), open_min: { 1: 600 + i * 20, 2: 120, 5: 700, 6: 1300 }, pump_min: 700, kwh: 14 + (i % 3) * 3 }));
-  const spans = (n) => { const out = []; for (let d = 0; d < 7; d++) { const base = t0 + d * 86400; if (n === 6) out.push([base, base + 86400 - 3600]); else if (n !== 3 && n !== 4) out.push([base + 5 * 3600, base + (n === 2 ? 7 : 13) * 3600]); } return out.filter(([s]) => s < t1).map(([s, e]) => [s, Math.min(e, t1)]); };
-  const history = {
-    range: [iso(6), iso(0)], compare: "previous", base_range: [iso(13), iso(7)], days,
-    kpis: { kwh_per_day: 17, pump_hours: 11.7, open_hours: {} }, base_kpis: { kwh_per_day: 15, pump_hours: 10.2, open_hours: {} },
-    log: [{ t: now - 7200, what: "Loop 1 · North opened", why: "Set by hand on this page", source: "Underfloor", loop: 1, open: true },
-          { t: now - 3600, what: "Loop 2 · Centre closed", why: "Set by hand on this page", source: "Underfloor", loop: 2, open: false }],
-    timeline: Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [String(n), spans(n)])), start_t: t0, end_t: t1, first_day: iso(20),
+  // History for whatever range is asked: loops 1 and 6 open most days, the pump with them; with a
+  // comparison, the earlier period's days, timeline and chart points (a little cooler) on the same buckets.
+  const isoAt = (t) => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const iso = (dAgo) => isoAt(now - dAgo * 86400);
+  const midnightOf = (isoDay) => new Date(`${isoDay}T00:00`).getTime() / 1000;
+  const window_ = (msg) => {
+    if (msg.span === "24h") { const end = Math.floor(now / 60) * 60; return { first: isoAt(end - 86400), last: iso(0), start: end - 86400, end, rolling: true }; }
+    const n = { "7d": 7, "30d": 30 }[msg.span];
+    const first = n ? iso(n - 1) : msg.start, last = n ? iso(0) : msg.end;
+    return { first, last, start: midnightOf(first), end: Math.min(midnightOf(last) + 86400, now), rolling: false };
   };
-  const pts = [];
-  for (let t = t0 + 300; t <= t1; t += 300) { const h = new Date(t * 1000).getHours(); const on = h >= 5 && h < 13; pts.push({ t, sup: on ? 37.5 + Math.sin(t / 900) : 26 + Math.sin(t / 5000), ret: on ? 31 : 25.5, pump: on }); }
+  const shiftOf = (w, kind) => (kind === "last_year" ? 364 * 86400 : w.rolling ? w.end - w.start : Math.round((midnightOf(w.last) + 86400 - midnightOf(w.first)) / 86400) * 86400);
+  const dayStats = (t, warm) => { const i = Math.floor(t / 86400); return { date: isoAt(t), open_min: { 1: 600 + (i % 7) * 20, 2: 120, 5: 700, 6: 1300 }, pump_min: 700 - (warm ? 0 : 90), kwh: (warm ? 14 : 11) + (i % 3) * 3 }; };
+  const daysOf = (first, last, warm) => { const out = []; for (let t = midnightOf(first) + 43200; isoAt(t) <= last; t += 86400) out.push(dayStats(t, warm)); return out; };
+  const spansOf = (t0, t1, late) => Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => {
+    const out = [];
+    for (let d = midnightOf(isoAt(t0)); d < t1; d += 86400) {
+      if (n === 6) out.push([d, d + 86400 - 3600]);
+      else if (n !== 3 && n !== 4) out.push([d + (5 + late) * 3600, d + ((n === 2 ? 7 : 13) + late) * 3600]);
+    }
+    return [String(n), out.map(([a, b]) => [Math.max(a, t0), Math.min(b, t1)]).filter(([a, b]) => b > a)];
+  }));
+  const history = (msg) => {
+    const w = window_(msg);
+    const kind = msg.compare && msg.compare !== "none" ? msg.compare : null;
+    const sh = kind ? shiftOf(w, kind) : 0;
+    const bFirst = kind ? isoAt(midnightOf(w.first) + 43200 - sh) : null, bLast = kind ? isoAt(midnightOf(w.last) + 43200 - sh) : null;
+    const days = daysOf(w.first, w.last, true), baseDays = kind ? daysOf(bFirst, bLast, false) : [];
+    const avg = (xs, f) => xs.length ? Math.round((xs.reduce((a, d) => a + f(d), 0) / xs.length) * 100) / 100 : null;
+    return {
+      range: [w.first, w.last], span: msg.span || null, compare: kind || "none", base_range: kind ? [bFirst, bLast] : null, days,
+      kpis: { kwh_per_day: avg(days, (d) => d.kwh), pump_hours: avg(days, (d) => d.pump_min / 60), open_hours: {} },
+      base_kpis: kind ? { kwh_per_day: avg(baseDays, (d) => d.kwh), pump_hours: avg(baseDays, (d) => d.pump_min / 60), open_hours: {} } : null,
+      base_days: baseDays, base_timeline: kind ? spansOf(w.start - sh, w.end - sh, 1) : null,
+      base_start_t: kind ? w.start - sh : null, base_end_t: kind ? w.end - sh : null,
+      log: [{ t: now - 7200, what: "Loop 1 · North opened", why: "Set by hand on this page", source: "Underfloor", loop: 1, open: true },
+            { t: now - 3600, what: "Loop 2 · Centre closed", why: "Set by hand on this page", source: "Underfloor", loop: 2, open: false }],
+      timeline: spansOf(w.start, w.end, 0), start_t: w.start, end_t: w.end, first_day: iso(40),
+    };
+  };
+  const stepOf = (minutes) => (minutes <= 2880 ? 1 : minutes <= 11520 ? 5 : minutes <= 44640 ? 15 : 60);
+  const mani = (start, end, step, cool) => {
+    const pts = [];
+    for (let t = start + step * 60; t < end + step * 60; t += step * 60) { t = Math.min(t, end); const h = new Date(t * 1000).getHours(); const on = h >= 5 && h < 13; pts.push({ t, sup: Math.round(((on ? 37.5 + Math.sin(t / 900) : 26 + Math.sin(t / 5000)) - cool) * 10) / 10, ret: (on ? 31 : 25.5) - cool, pump: on }); }
+    return pts;
+  };
+  const chart = (msg) => {
+    const w = window_(msg);
+    const step = stepOf((w.end - w.start) / 60);
+    const sh = msg.compare ? shiftOf(w, msg.compare) : 0;
+    return { start: w.start, end: w.end, step, points: mani(w.start, w.end, step, 0),
+      compare: msg.compare ? { kind: msg.compare, start: w.start - sh, end: w.end - sh, step, points: mani(w.start - sh, w.end - sh, step, 1.5) } : null };
+  };
   data.isolated = 1; data.isolated_since = now - 360;
   data.rooms = data.rooms.concat([{ id: "entryway", name: "Entryway", source: "local", sensor: null }, { id: "toilet", name: "Toilet", source: "local", sensor: "sensor.hall_temperature", temperature: 19.8 }]);
   // How warm the floor asks the boiler: four temperatures seen, 42 chosen.
@@ -54,13 +92,23 @@
   data.ask = { mode: "auto", flow: 42, state: "worked_out", worked: "worked_out", chosen: 42, best: 36.7, levels: lv, computed_at: now - 3 * 3600,
     start: now - 3 * 86400, since: null, days: 3, max: 55, fixed: 42, starting: 42, mixing: 38, check: null };
   const askAt = (t) => { const h = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60; return h >= 6.5 && h < 8 ? 46 : h >= 17 && h < 22 ? 44 : 42; };
-  const apts = [];
-  for (let t = Math.floor((now - 86400) / 60) * 60; t <= now; t += 60) { const a = askAt(t), i = t / 60; const sup = Math.min(36.7, 30.6 + (a - 32) * 0.58) - 0.6 + 0.5 * Math.sin(i * 1.9) + 0.25 * Math.sin(i * 0.37); apts.push({ t, sup: Math.round(sup * 10) / 10, ret: Math.round((sup - 4.6) * 10) / 10, ask: a, pump: false }); }
+  const askPts = (start, end, step, cool) => {
+    const out = [];
+    for (let t = start + step * 60; t < end + step * 60; t += step * 60) { t = Math.min(t, end); const a = askAt(t) - (cool ? 2 : 0), i = t / 60; const sup = Math.min(36.7, 30.6 + (a - 32) * 0.58) - 0.6 + 0.5 * Math.sin(i * 1.9) + 0.25 * Math.sin(i * 0.37); out.push({ t, sup: Math.round(sup * 10) / 10, ret: Math.round((sup - 4.6) * 10) / 10, ask: a, pump: false }); }
+    return out;
+  };
+  const askChart = (msg) => {
+    let start, end, sh;
+    if (msg.hours) { end = Math.floor(now / 60) * 60; start = end - msg.hours * 3600; sh = msg.compare === "last_year" ? 364 * 86400 : msg.hours * 3600; }
+    else { const w = window_(msg); start = w.start; end = w.end; sh = shiftOf(w, msg.compare || "previous"); }
+    const step = stepOf((end - start) / 60);
+    return { start, end, step, points: askPts(start, end, step, false),
+      compare: msg.compare ? { kind: msg.compare, start: start - sh, end: end - sh, step, points: askPts(start - sh, end - sh, step, true) } : null };
+  };
   window.PREVIEW_DATA = data;
   config.settings.flow_one = { "1": 1.2, "2": 1.9 };
   window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config, "underfloor_heating/history": history,
-    "underfloor_heating/chart": { start: t0, end: t1, step: 5, points: pts },
-    "underfloor_heating/ask/chart": { start: Math.floor((now - 86400) / 60) * 60, end: Math.floor(now / 60) * 60, step: 1, points: apts } };
+    "underfloor_heating/chart": chart, "underfloor_heating/ask/chart": askChart };
   const st = (id, name, attrs = {}, state = "off") => [id, { entity_id: id, state, attributes: { friendly_name: name, ...attrs } }];
   const states = Object.fromEntries([
     ...[1, 2, 3, 4, 5, 6].map((n) => st(`switch.under_floor_heating_relay_${n}`, `Under Floor Heating Relay_${n}`)),
@@ -74,6 +122,7 @@
   window.PREVIEW_HASS = {
     states,
     connection: { subscribeMessage: async (cb) => { window.__push = (patch) => cb({ ...data, ...(patch || {}) }); setTimeout(() => cb(data), 0); return () => {}; } },
-    callWS: async (msg) => window.PREVIEW_ANSWERS?.[msg.type] ?? {},
+    config: { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    callWS: async (msg) => { const a = window.PREVIEW_ANSWERS?.[msg.type]; return typeof a === "function" ? a(msg) : a ?? {}; },
   };
 })();

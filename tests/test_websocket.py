@@ -183,7 +183,7 @@ async def test_link_calls_other_module(hass, ufh, hass_ws_client):
     hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
     client = await hass_ws_client(hass)
     await ask(client, 1, "link", domain="ebus_boiler")
-    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.4.3"}]
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.4.4"}]
     assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
 
 
@@ -296,3 +296,128 @@ async def test_a_refused_save_names_the_field(hass, ufh, hass_ws_client):
     cfg["loops"]["3"]["relay"] = "nonsense"
     err = await fails(client, 3, "settings/save", config=cfg)
     assert err["code"] == "invalid:loops.3.relay"
+
+
+# ---- 0.4.4: every chart on the Chart kit — rolling 24 h, presets and a comparison window ----------
+
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")
+async def test_history_presets_by_span(hass, ufh, hass_ws_client, freezer):
+    today = dt_util.now().date()
+    now = dt_util.now().timestamp()
+    client = await hass_ws_client(hass)
+    r = await ask(client, 1, "history", span="7d", compare="none")
+    assert r["range"] == [(today - timedelta(days=6)).isoformat(), today.isoformat()]
+    r = await ask(client, 2, "history", span="30d", compare="none")
+    assert r["range"][0] == (today - timedelta(days=29)).isoformat()
+    # 24 h rolls: the last day up to now, over the days it touches.
+    r = await ask(client, 3, "history", span="24h", compare="none")
+    assert r["end_t"] == pytest.approx(now, abs=60) and r["end_t"] - r["start_t"] == pytest.approx(86400, abs=60)
+    assert r["range"] == [(today - timedelta(days=1)).isoformat(), today.isoformat()]
+    await fails(client, 4, "history")  # neither a span nor days
+    await fails(client, 5, "history", span="90d")
+
+
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")
+async def test_history_compare_returns_the_earlier_days_and_timeline(hass, ufh, hass_ws_client, freezer):
+    runtime = rt(hass, ufh)
+    today = dt_util.now().date()
+    for i in range(0, 14):
+        d = (today - timedelta(days=i)).isoformat()
+        runtime.store.days[d] = day(d, 120.0 if i < 7 else 60.0, 20.0 if i < 7 else 10.0 + i)
+    ly = (today - timedelta(days=364)).isoformat()
+    runtime.store.days[ly] = day(ly, 30.0, 5.0)
+    midnight = dt_util.start_of_local_day().timestamp()
+    runtime.store.log = [Entry(midnight - 7 * 86400 + 3600, "Loop 1 opened", "", "Underfloor", 1, True),
+                         Entry(midnight - 7 * 86400 + 7200, "Loop 1 closed", "", "Underfloor", 1, False)]
+    client = await hass_ws_client(hass)
+    s, e = (today - timedelta(days=6)).isoformat(), today.isoformat()
+    r = await ask(client, 1, "history", start=s, end=e, compare="previous")
+    # The earlier days in order, one for one with this period's, for "was" values and faint bars.
+    assert [d["date"] for d in r["base_days"]] == [(today - timedelta(days=13 - i)).isoformat() for i in range(7)]
+    assert r["base_days"][0]["kwh"] == 23.0
+    assert r["start_t"] - r["base_start_t"] == pytest.approx(7 * 86400, abs=3600)
+    assert r["base_end_t"] - r["base_start_t"] == pytest.approx(r["end_t"] - r["start_t"])
+    assert r["base_timeline"]["1"] == [[midnight - 7 * 86400 + 3600, midnight - 7 * 86400 + 7200]]
+    r = await ask(client, 2, "history", start=e, end=e, compare="last_year")
+    assert r["compare"] == "last_year" and r["base_range"] == [ly, ly]
+    assert r["base_kpis"]["kwh_per_day"] == 5.0 and r["base_days"][0]["date"] == ly
+    r = await ask(client, 3, "history", start=e, end=e, compare="none")
+    assert r["base_days"] == [] and r["base_timeline"] is None
+
+
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")
+async def test_chart_compare_window(hass, ufh, hass_ws_client, freezer):
+    today = dt_util.now().date()
+    client = await hass_ws_client(hass)
+    s = (today - timedelta(days=6)).isoformat()
+    r = await ask(client, 1, "chart", start=s, end=today.isoformat(), compare="previous")
+    c = r["compare"]
+    assert c["kind"] == "previous" and c["step"] == r["step"]
+    assert r["start"] - c["start"] == pytest.approx(7 * 86400, abs=3600)
+    assert c["end"] - c["start"] == pytest.approx(r["end"] - r["start"])
+    r = await ask(client, 2, "chart", span="24h", compare="last_year")
+    assert r["end"] - r["start"] == pytest.approx(86400, abs=60) and r["step"] == 1
+    assert r["start"] - r["compare"]["start"] == 364 * 86400
+    r = await ask(client, 3, "chart", span="7d")
+    assert r["compare"] is None and r["step"] == 5
+    await fails(client, 4, "chart", span="24h", compare="custom")
+
+
+async def test_ask_chart_custom_days_and_compare(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    r = await ask(client, 1, "ask/chart", hours=6, compare="previous")
+    assert r["end"] - r["start"] == 6 * 3600 and r["start"] - r["compare"]["start"] == 6 * 3600
+    today = dt_util.now().date()
+    r = await ask(client, 2, "ask/chart", start=(today - timedelta(days=2)).isoformat(), end=today.isoformat(),
+                  compare="last_year")
+    assert r["start"] == dt_util.start_of_local_day(today - timedelta(days=2)).timestamp()
+    assert r["start"] - r["compare"]["start"] == pytest.approx(364 * 86400, abs=3600)
+    await fails(client, 3, "ask/chart")  # neither hours nor days
+
+
+@pytest.mark.recorder
+async def test_chart_compare_points_line_up_with_this_periods_buckets(hass, house, freezer):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
+
+    from custom_components.underfloor_heating.history import chart_for_period
+    from custom_components.underfloor_heating.websocket import compare_window
+
+    entry = MockConfigEntry(domain=DOMAIN, title="Underfloor heating", unique_id=DOMAIN, data={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    supply = "sensor.under_floor_heating_temperature_supply"
+    start = dt_util.now().replace(second=0, microsecond=0)
+    hass.states.async_set(supply, "30.0")
+    await async_wait_recording_done(hass)
+    freezer.tick(timedelta(hours=2))
+    hass.states.async_set(supply, "35.0")
+    await async_wait_recording_done(hass)
+    freezer.tick(timedelta(hours=2))
+    hass.states.async_set(supply, "35.0", {"x": 1})
+    await async_wait_recording_done(hass)
+    end = start + timedelta(hours=4)
+    mid = start + timedelta(hours=2)
+    # This period: the last two hours; the previous: the two before, on the same buckets.
+    c_start, c_end = compare_window("previous", mid, end)
+    assert (c_start, c_end) == (start, mid)
+    now_pts, step = await chart_for_period(hass, {"sup": supply}, mid, end)
+    was_pts, c_step = await chart_for_period(hass, {"sup": supply}, c_start, c_end)
+    shift = (mid - c_start).total_seconds()
+    assert step == c_step == 1
+    assert {round(p["t"] + shift) for p in was_pts} <= {round(p["t"]) for p in now_pts}
+    assert was_pts[5]["sup"] == 30.0 and now_pts[5]["sup"] == 35.0
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")
+async def test_history_24h_compare_uses_the_days_the_earlier_24_hours_touch(hass, ufh, hass_ws_client, freezer):
+    today = dt_util.now().date()
+    client = await hass_ws_client(hass)
+    r = await ask(client, 1, "history", span="24h", compare="previous")
+    assert r["base_range"] == [(today - timedelta(days=2)).isoformat(), (today - timedelta(days=1)).isoformat()]
+    assert r["start_t"] - r["base_start_t"] == pytest.approx(86400)
+    r = await ask(client, 2, "history", span="24h", compare="last_year")
+    assert r["base_range"][1] == (today - timedelta(days=364)).isoformat()

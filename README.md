@@ -36,7 +36,10 @@ manifold now, its history and its settings.
   shows *Unknown* and its wanted state is sent again when the board returns.
 - **History.** When each loop was open, the manifold temperatures, heat into
   the floor (≈, from rotameter readings) and every decision with its reason,
-  also in the Home Assistant logbook.
+  also in the Home Assistant logbook. Pick 24 h, 7 d, 30 d or custom days, and
+  compare with the period before or the same days last year. Every chart moves
+  and zooms (‹ − + ›, drag, pinch, Ctrl/⌘ + wheel), reads the moment you tap,
+  and switches series on and off from its legend.
 - **Problems.** Each problem is also a `binary_sensor` with device class
   `problem` and a `severity` attribute (`critical`, `warning`, `info`).
 
