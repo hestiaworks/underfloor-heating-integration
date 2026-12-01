@@ -1,7 +1,7 @@
 """Every default the module starts with. Times in seconds, temperatures in °C."""
 
 DOMAIN = "underfloor_heating"
-VERSION = "0.5.3"
+VERSION = "0.5.4"
 PAGE_MODULE_URL = f"/{DOMAIN}/frontend/underfloor-heating-page.js?v={VERSION}"
 
 LOOPS = (1, 2, 3, 4, 5, 6)
@@ -51,6 +51,10 @@ KW_PER_LPM_K = 0.0697  # 4.186 kJ/(kg·K) ÷ 60 s, 1 l ≈ 1 kg
 
 MIN_VERSIONS = {"ebus_boiler": "0.1.0", "room_thermostat": "0.24.0"}
 AREAS_FROM = "0.24.0"  # Room Thermostat publishes its rooms' areas from this version
+# Settings · Linked modules: below FLOW_FROM nothing flows between the two (Update needed); a linked
+# module older than NEWER still works, and the row says what updating it adds.
+FLOW_FROM = {"ebus_boiler": "0.1.0", "room_thermostat": "0.22.0"}
+NEWER = {"room_thermostat": (AREAS_FROM, "rooms from Home Assistant areas")}
 MODULE_NAMES = {"ebus_boiler": "Boiler", "room_thermostat": "Room Thermostat"}
 
 SIGNAL_UPDATE = f"{DOMAIN}_update"

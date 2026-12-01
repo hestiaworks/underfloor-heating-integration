@@ -926,15 +926,43 @@ async def ws_unlink(hass, connection, msg) -> None:
     if hass.services.has_service(domain, "unlink"):
         try:
             await hass.services.async_call(domain, "unlink", {"domain": DOMAIN}, blocking=True, return_response=True)
-        except Exception:  # noqa: BLE001 - unlinking here must not depend on the other side
-            pass
+        except Exception as err:  # noqa: BLE001 - its own words, shown in the row
+            # Forgetting the link here while the other module keeps it would leave the two
+            # disagreeing; the link stays until the other module has let go.
+            connection.send_error(msg["id"], "refused", f"{MODULE_NAMES.get(domain, domain)} did not unlink: {err}")
+            return
     await unlink(runtime, domain)
     connection.send_result(msg["id"], {"unlinked": domain})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "underfloor_heating/links"})
+@websocket_api.async_response
+async def ws_links(hass, connection, msg) -> None:
+    """The Linked modules section: each other module's state, versions and what came from it. Never a key."""
+    from .const import FLOW_FROM, NEWER, STALE_DEMAND_S
+    from .linked_modules import peer
+
+    runtime = _runtime(hass)
+    c, store = runtime.coordinator, runtime.store
+    now = c._now()
+    modules = []
+    for domain in ("room_thermostat", "ebus_boiler"):
+        row = await peer(hass, domain, domain in store.links, link_min=MIN_VERSIONS[domain], flow_min=FLOW_FROM[domain],
+                         newer=NEWER.get(domain))
+        if domain == "room_thermostat":
+            told = [d for room, d in c.demands.items() if not room.startswith("area:")]
+            row["facts"] = {"at": max((d.at for d in told), default=None),
+                            "count": sum(1 for d in told if d.demand and now - d.at < STALE_DEMAND_S)}
+        else:
+            row["facts"] = {"at": c.boiler_ok_at, "flow": c.request_flow if c.request_at is not None else None}
+        modules.append(row)
+    connection.send_result(msg["id"], {"self": DOMAIN, "version": await own_version(hass), "modules": modules})
 
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
     for command in (ws_areas, ws_subscribe, ws_history, ws_chart, ws_ask_check, ws_ask_chart, ws_settings_get, ws_settings_save, ws_loop_set, ws_all_auto,
                     ws_isolate, ws_open_all, ws_restore, ws_pump, ws_finished, ws_finish, ws_measure_start, ws_measure_done, ws_room_add,
-                    ws_map, ws_calibrate, ws_exercise, ws_pump_power_on, ws_link, ws_unlink):
+                    ws_map, ws_calibrate, ws_exercise, ws_pump_power_on, ws_link, ws_unlink, ws_links):
         websocket_api.async_register_command(hass, command)

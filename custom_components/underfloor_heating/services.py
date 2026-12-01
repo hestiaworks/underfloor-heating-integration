@@ -137,7 +137,8 @@ def async_register_services(hass: HomeAssistant) -> None:
                                  supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "unlink", bind(_unlink, admin=True), schema=UNLINK_SCHEMA,
                                  supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "set_room_demand", bind(_set_room_demand), schema=DEMAND_SCHEMA)
+    # Every service refuses a non-admin user; other modules and automations call with no user.
+    hass.services.async_register(DOMAIN, "set_room_demand", bind(_set_room_demand, admin=True), schema=DEMAND_SCHEMA)
     hass.services.async_register(DOMAIN, "set_loop", bind(_set_loop, admin=True), schema=LOOP_SCHEMA)
 
 

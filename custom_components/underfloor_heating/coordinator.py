@@ -100,6 +100,7 @@ class UfhCoordinator:
         self.pump_on: bool | None = None
         self.request_at: float | None = None
         self.request_flow: float | None = None
+        self.boiler_ok_at: float | None = None  # when the boiler last took a request: Linked modules shows it
         self.ask_check: dict[str, Any] | None = None  # Check now: plan, step, time held at this step
         self.last_acc: float | None = None
         self.supply: float | None = None
@@ -832,15 +833,22 @@ class UfhCoordinator:
                 self.request_at = now
                 self.request_flow = flow
         elif self.request_at is not None:
-            await self._call("cancel_heat", {"source": FLOOR_SOURCE})
-            self.request_at = None
-            self.request_flow = None
+            # Cleared only once the boiler has it: a refused or failed cancel is tried again on the
+            # next tick, or the request it would end is simply sent again.
+            if await self._call("cancel_heat", {"source": FLOOR_SOURCE}):
+                self.request_at = None
+                self.request_flow = None
 
-    async def _call(self, service: str, data: dict) -> None:
+    async def _call(self, service: str, data: dict) -> bool:
+        """True once the boiler has it."""
         try:
             await self.hass.services.async_call("ebus_boiler", service, data, blocking=True)
         except Exception as err:
             _LOGGER.warning("Boiler %s failed: %s", service, err)
+            return False
+        if service == "request_heat":
+            self.boiler_ok_at = self._now()
+        return True
 
     def flows(self) -> dict[int, float]:
         open_loops = [n for n, v in self.valves.items() if v in ("open", "opening")]

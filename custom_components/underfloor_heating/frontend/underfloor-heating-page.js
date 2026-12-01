@@ -1696,6 +1696,212 @@ class PeriodKit {
 }
 // ===================================================== end of the Period picker kit ===============
 
+// =================================================================================================
+// Links kit — the Linked modules section, the same on the Boiler, Underfloor heating and Room
+// Thermostat pages (canvas v67, prop `links`). Self-contained, copied whole between the three pages:
+// add LK_STYLES to the page's styles, make one `new LinksKit({ self, ws, link, unlink, render })`,
+// call `kit.watch(shown)` on every render (it loads `<domain>/links` while shown, every 10 s), draw
+// `kit.html()` where the section goes, and send it every click whose data-act starts with "lk-".
+// =================================================================================================
+const LK_STYLES = `
+.sl.lk-sl{gap:10px;height:auto;min-height:20px;overflow:visible;flex-wrap:wrap;white-space:normal}
+.lk-iw{position:relative;display:inline-flex;align-items:center;letter-spacing:0;text-transform:none}
+.lk-i{width:20px;height:20px;padding:0;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--muted);font:600 12px/1 Barlow,sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;position:relative}
+.lk-i::before{content:'';position:absolute;inset:-12px}
+.lk-i:hover,.lk-i[aria-expanded="true"]{border-color:var(--accent);color:var(--accent-ink)}
+.lk-i:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.lk-pop{position:absolute;top:calc(100% + 8px);left:-8px;z-index:30;width:max-content;max-width:min(320px,calc(100vw - 32px));background:var(--raised);border:1px solid var(--line);border-radius:2px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;font:400 13px/1.45 Barlow,sans-serif;color:var(--ink);white-space:normal;text-align:left;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.lk-pop b{font-weight:600}
+.lk-row{display:flex;flex-direction:column;gap:10px;padding:16px 20px}
+.lk-row + .lk-row{border-top:1px solid var(--line)}
+.lk-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
+.lk-head .spacer{flex:1}
+.lk-name{font:600 15px/1.2 Barlow}
+.lk-pill{min-width:0}
+.lk-sec{display:inline-flex;align-items:center;gap:6px;font:400 12px/1 Barlow;color:var(--muted)}
+.lk-sec i{width:9px;height:7px;border:1.5px solid var(--ok);border-radius:1px;position:relative;margin-top:4px}
+.lk-sec i::before{content:'';position:absolute;left:50%;transform:translateX(-50%);top:-6px;width:5px;height:5px;border:1.5px solid var(--ok);border-bottom:0;border-radius:3px 3px 0 0}
+.lk-flows{display:flex;flex-direction:column;gap:6px}
+.lk-flows.off{opacity:.6}
+.lk-flow{display:grid;grid-template-columns:170px minmax(0,1fr);gap:12px;font:400 14px/1.45 Barlow;color:var(--ink)}
+.lk-dir{font:600 12px/1.6 Barlow;color:var(--muted)}
+.lk-note{font:400 13px/1.45 Barlow;color:var(--pending)}
+.lk-tip{font:400 12px/1.4 Barlow;color:var(--muted)}
+.lk-facts{display:flex;flex-wrap:wrap;gap:4px 16px;font:400 12px/1.4 Barlow;color:var(--muted)}
+.lk-facts span + span::before{content:'·';margin-right:16px;margin-left:-8px;color:var(--disabled)}
+.lk-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 14px;background:var(--wash);box-shadow:inset 3px 0 0 var(--accent)}
+.lk-ct{flex:1 1 280px;display:flex;flex-direction:column;gap:4px;font:400 13px/1.45 Barlow;color:var(--ink)}
+.lk-ct b{font-weight:600;font-size:14px}
+.lk-cb{display:flex;gap:8px;margin-left:auto}
+.btn.lk-unlink{background:transparent;border-color:var(--danger);color:var(--danger)}
+@container page (max-width:760px){
+ .lk-row{padding:14px 16px}
+ /* The (i) ends the heading on a phone: the popover opens leftwards, so it stays on screen
+    (the canvas opens it rightwards, past the screen edge). */
+ .lk-pop{left:auto;right:-8px}
+ .lk-head > .btn{margin-left:auto}
+ .lk-flow{grid-template-columns:minmax(0,1fr);gap:2px}
+ .lk-facts span + span::before{display:none}
+ .lk-facts{flex-direction:column}
+}
+`;
+
+const LK_DOMAINS = { rt: "room_thermostat", boiler: "ebus_boiler", ufh: "underfloor_heating" };
+const LK_KEYS = { room_thermostat: "rt", ebus_boiler: "boiler", underfloor_heating: "ufh" };
+const LK_NAMES = { rt: "Room Thermostat", boiler: "Boiler", ufh: "Underfloor heating" };
+// What flows, per direction: LK_FLOW[from][to]. Wording from the canvas, verbatim.
+const LK_FLOW = {
+  rt: { boiler: "Rooms that want heat ask the Boiler for it every minute. The Boiler picks the flow temperature; the warmest request wins.",
+    ufh: "Rooms heated by the floor tell Underfloor heating when they want heat; it opens their loops." },
+  boiler: { rt: "The Boiler reports its state and the flow it is sending, so each room can show whether heat is on its way.",
+    ufh: "The Boiler reports its flow and burner state, so Underfloor heating can check the floor got warm water." },
+  ufh: { rt: "Underfloor heating reports which loops are open and how warm the floor water is, room by room.",
+    boiler: "While any loop is open, Underfloor heating asks the Boiler for the floor’s water temperature." },
+};
+// How the receiving side treats requests (shown on the receiving page).
+const LK_RECV = {
+  boiler: { rt: "Room Thermostat’s rooms ask for heat. Requests stop counting after 10 min without a renewal.",
+    ufh: "Underfloor heating asks for floor water while loops are open. Requests stop counting after 10 min without a renewal." },
+  ufh: { rt: "Room Thermostat tells each loop’s areas when they want heat. With no news for 10 min a loop counts as no demand and closes." },
+};
+const LK_UNLINK = {
+  "rt-boiler": "Rooms will stop asking the Boiler for heat. The boiler then runs on its own settings.",
+  "rt-ufh": "Rooms will stop telling Underfloor heating when they want heat. Its loops then stay as you set them on its page.",
+  "boiler-rt": "Room Thermostat’s rooms will stop asking for heat. The boiler then runs on its own settings unless Underfloor heating asks.",
+  "boiler-ufh": "Underfloor heating will stop asking for floor water. The floor then only gets heat when something else makes the boiler run.",
+  "ufh-rt": "Rooms will stop opening and closing loops. Loops then stay as you set them on this page; the supply guard still applies.",
+  "ufh-boiler": "The floor will stop asking the Boiler for water. Loops can still open, but the boiler only runs when something else asks.",
+};
+const LK_INFO = "Modules talk to each other only through Home Assistant, never directly. Only a Home Assistant admin can link or unlink them. Every request has to be renewed; one that is not renewed within 10 minutes stops counting. The module that receives a request always applies its own safety limits, whatever it is asked.";
+const lkEsc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+class LinksKit {
+  /** self: "rt" | "boiler" | "ufh"; ws(msg) → Promise (throws on error); link(domain), unlink(domain) → Promise. */
+  constructor({ self, ws, link, unlink, render }) {
+    Object.assign(this, { self, ws, link, unlink, render });
+    this.data = null;
+    this.info = false;
+    this.confirm = null; // the domain whose Unlink is being confirmed
+    this.busy = null;
+    this.err = {};
+    this._timer = null;
+  }
+
+  /** Loads while shown, again every 10 s for the ages; stops when hidden. Cheap to call on every render. */
+  watch(shown) {
+    if (shown && !this._timer) {
+      this.load();
+      this._timer = setInterval(() => this.load(), 10000);
+    } else if (!shown && this._timer) {
+      clearInterval(this._timer);
+      this._timer = null;
+      this.info = false;
+      this.confirm = null;
+    }
+  }
+
+  stop() { this.watch(false); }
+
+  async load() {
+    try {
+      this.data = await this.ws({ type: `${LK_DOMAINS[this.self]}/links` });
+      this.err.load = null;
+    } catch (err) {
+      this.err.load = err?.message || String(err);
+    }
+    this.render();
+  }
+
+  static ago(at, now) {
+    const s = Math.max(0, Math.round(now - at));
+    return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`;
+  }
+
+  /** What came across the link lately, in the pair's words (the same on both of its pages). */
+  facts(o, m, now) {
+    const f = m.facts || {};
+    const pair = [this.self, o].sort().join("-");
+    const n = f.count ?? 0;
+    if (pair === "boiler-rt") {
+      return `${f.at ? "Last request " + LinksKit.ago(f.at, now) : "No request yet"} · ${n ? `${n} ${n === 1 ? "room" : "rooms"} asking` : "no rooms asking"}`;
+    }
+    if (pair === "rt-ufh") {
+      return `${f.at ? "Last update " + LinksKit.ago(f.at, now) : "No update yet"} · ${n ? `${n} ${n === 1 ? "area wants" : "areas want"} heat` : "no areas want heat"}`;
+    }
+    return `${f.at ? "Last request " + LinksKit.ago(f.at, now) : "No request yet"} · ${typeof f.flow === "number" ? `asking ${Math.round(f.flow)} °C` : "not asking now"}`;
+  }
+
+  html() {
+    const self = this.self;
+    const head = `<div class="sl lk-sl">Linked modules <span class="est">— what each module sends and receives</span><span class="lk-iw"><button type="button" class="lk-i" aria-label="How linking works" aria-expanded="${this.info}" data-act="lk-info">i</button>${this.info
+      ? `<div class="dd-scrim" data-act="lk-info-close"></div><div class="lk-pop" role="dialog"><b>How linking works</b><span>${LK_INFO}</span></div>` : ""}</span></div>`;
+    if (!this.data) {
+      return `<section>${head}<div class="band"><div class="lk-row"><div class="${this.err.load ? "lk-note" : "lk-dir"}">${lkEsc(this.err.load || "Loading…")}</div></div></div></section>`;
+    }
+    const now = Date.now() / 1000;
+    const rows = this.data.modules.map((m) => {
+      const o = LK_KEYS[m.domain];
+      if (!o) return "";
+      const status = m.state;
+      const linked = status === "linked";
+      const confirm = this.confirm === m.domain && linked;
+      const pill = { linked: "Linked", none: "Not linked", missing: "Not installed", update: "Update needed" }[status];
+      const pillCls = "status " + (linked ? "online" : status === "update" ? "waiting" : "offline") + " lk-pill";
+      const note = status === "none" ? "Not linked: nothing flows between the two. Link them to start."
+        : status === "missing" ? `${LK_NAMES[o]} is not installed in Home Assistant. Install it from HACS, then link it here.`
+        : status === "update" ? `Needs ${LK_NAMES[o]} ${m.needs} or newer (installed: ${m.version}). Nothing flows until it is updated.` : "";
+      const flows = status === "missing" ? "" : `<div class="lk-flows${linked ? "" : " off"}">${[
+        ["To " + LK_NAMES[o], LK_FLOW[self][o]],
+        ["From " + LK_NAMES[o], (LK_RECV[self] && LK_RECV[self][o]) || LK_FLOW[o][self]],
+      ].map(([dir, text]) => `<div class="lk-flow"><span class="lk-dir">${dir}</span><span>${text}</span></div>`).join("")}</div>`;
+      const busy = this.busy === m.domain;
+      const act = linked ? ["Unlink", "btn sm quiet", "lk-ask"] : status === "none" ? [busy ? "Linking…" : "Link", "btn sm", "lk-link"]
+        : [status === "missing" ? "How to install" : "Update in HACS", "btn sm", "lk-hacs"];
+      const facts = linked ? `<div class="lk-facts"><span>${lkEsc(this.facts(o, m, now))}</span><span>${LK_NAMES[self]} ${lkEsc(this.data.version)} · ${LK_NAMES[o]} ${lkEsc(m.version)}</span></div>` : "";
+      // Older than it could be, though everything flows: what updating it adds.
+      const tip = linked && m.newer ? `<div class="lk-tip">${LK_NAMES[o]} ${lkEsc(m.newer.version)} or newer adds ${lkEsc(m.newer.what)}.</div>` : "";
+      const err = this.err[m.domain] ? `<div class="lk-note" role="alert">${lkEsc(this.err[m.domain])}</div>` : "";
+      const title = `Unlink ${LK_NAMES[o]}?`;
+      return `<div class="lk-row" data-lk="${m.domain}">
+        <div class="lk-head"><span class="lk-name">${LK_NAMES[o]}</span><span class="${pillCls}">${pill}</span>${linked
+          ? `<span class="lk-sec"><i aria-hidden="true"></i>Only admins can change this link</span>` : ""}<span class="spacer"></span>${confirm ? ""
+          : `<button class="${act[1]}" data-act="${act[2]}" data-v="${m.domain}"${busy ? " disabled" : ""}>${act[0]}</button>`}</div>
+        ${flows}${note ? `<div class="lk-note">${lkEsc(note)}</div>` : ""}${tip}${facts}${err}
+        ${confirm ? `<div class="lk-confirm" role="alertdialog" aria-label="${title}"><div class="lk-ct"><b>${title}</b><span>${LK_UNLINK[self + "-" + o]}</span></div>
+          <div class="lk-cb"><button class="btn sm quiet" data-act="lk-keep" data-v="${m.domain}">Keep linked</button><button class="btn sm lk-unlink" data-act="lk-unlink" data-v="${m.domain}"${busy ? " disabled" : ""}>Unlink</button></div></div>` : ""}
+      </div>`;
+    }).join("");
+    return `<section>${head}<div class="band">${rows}</div></section>`;
+  }
+
+  async click(act, v) {
+    if (act === "lk-info") this.info = !this.info;
+    else if (act === "lk-info-close") this.info = false;
+    else if (act === "lk-ask") { this.confirm = v; this.err[v] = null; }
+    else if (act === "lk-keep") this.confirm = null;
+    else if (act === "lk-hacs") {
+      // HACS is where every module is installed and updated.
+      history.pushState(null, "", "/hacs/dashboard");
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      return;
+    } else if (act === "lk-link" || act === "lk-unlink") {
+      this.busy = v;
+      this.err[v] = null;
+      this.render();
+      try {
+        await (act === "lk-link" ? this.link(v) : this.unlink(v));
+        this.confirm = null;
+      } catch (err) {
+        this.err[v] = err?.message || String(err);
+      }
+      this.busy = null;
+      await this.load();
+      return;
+    }
+    this.render();
+  }
+}
+
 class UnderfloorHeatingPage extends HTMLElement {
   constructor() {
     super();
@@ -1706,6 +1912,10 @@ class UnderfloorHeatingPage extends HTMLElement {
     this._ck = new ChartKit({ render: () => this._render() });
     // The Period picker kit keeps each picker's period and comparison: History ("hx") and the floor's request ("ax").
     this._pk = new PeriodKit({ render: () => this._render(), tz: () => this._tz() });
+    // The Links kit: Settings · Linked modules.
+    this._lk = new LinksKit({ self: "ufh", render: () => this._render(), ws: (msg) => this._hass.callWS(msg),
+      link: (domain) => this._hass.callWS({ type: "underfloor_heating/link", domain }),
+      unlink: (domain) => this._hass.callWS({ type: "underfloor_heating/unlink", domain }) });
     this._settings = null;
     this._draft = null;
     this._error = null;
@@ -1755,6 +1965,7 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   disconnectedCallback() {
     window.removeEventListener("hashchange", this._onHash);
+    this._lk.stop();
     this._holdStop();
     if (this._unsub) this._unsub.then((u) => u()).catch(() => {});
     this._unsub = null;
@@ -1817,6 +2028,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const v = el.dataset.v;
     if (act.startsWith("ck-")) { this._ck.click(act, v); return; }
     if (act.startsWith("pp-")) { this._pk.click(act, v); return; }
+    if (act.startsWith("lk-")) { this._lk.click(act, v); return; }
     if (act === "noop") return;
     if (act === "tab") this._set({ tab: v, setup: null, openInfo: null, openDd: null });
     else if (act === "info") this._set({ openInfo: this._s.openInfo === v ? null : v });
@@ -1969,11 +2181,12 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _render() {
     const tab = this._s.tab;
+    this._lk.watch(tab === "Settings" && !this._s.setup && !!this._hass);
     const body = !this._data && !this._error
       ? `<main><div class="empty">Connecting to the manifold…</div></main>`
       : this._s.setup ? this._setupPage()
         : tab === "Now" ? this._now() : tab === "History" ? this._historyTab() : this._settingsTab();
-    const html = `<style>${STYLES}${CK_STYLES}${PK_STYLES}</style><div class="bp">${this._appbar()}${this._s.setup ? "" : this._tabs()}${
+    const html = `<style>${STYLES}${CK_STYLES}${PK_STYLES}${LK_STYLES}</style><div class="bp">${this._appbar()}${this._s.setup ? "" : this._tabs()}${
       this._error ? `<div class="notice error" role="alert">${esc(this._error)}</div>` : ""}${body}</div>`;
     if (html === this._html) return;
     this._html = html;
@@ -3034,15 +3247,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       sec.push(`<section><div class="sl">Heating season</div><div class="band"><div class="row tall"><div class="grow"><div>It is the heating season</div><div class="sub">Room Thermostat is not linked, so this switch decides the season. Out of season no floor minimum is sent and the summer exercise can run.</div></div>${this._tog("settings.season", s.season, "Heating season")}</div></div></section>`);
     }
 
-    const linkRow = (domain, name, what) => {
-      const on = this._linked(domain);
-      return `<div class="row tall"><div class="grow"><div>${name}</div><div class="sub">${what}</div></div>${on
-        ? `<span class="status online">Linked</span><button class="btn sm quiet" data-act="unlink" data-v="${domain}">Unlink</button>`
-        : `<span class="status offline">Not linked</span><button class="btn sm" data-act="link" data-v="${domain}">Link</button>`}</div>`;
-    };
-    sec.push(`<section><div class="sl">Linked modules</div><div class="band">
-      ${linkRow("ebus_boiler", "Boiler", "Open loops ask the boiler for warm enough water, worked out from the recorded floor water. Boiler data appears on this page.")}
-      ${linkRow("room_thermostat", "Room Thermostat", "Rooms open and close their loops. Room temperatures appear next to each loop.")}</div></section>`);
+    sec.push(this._lk.html());
 
     const left = 4 - [1, 2, 3, 4].filter((n) => this._finished().has(n)).length;
     sec.push(`<section><div class="sl">Guides <span class="est">— step-by-step help; everything they set is also here in Settings</span></div><div class="band">

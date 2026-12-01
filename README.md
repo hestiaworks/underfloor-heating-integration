@@ -72,6 +72,12 @@ the other modules. Every step can be skipped and finished later.
 | `underfloor_heating.set_room_demand` | Room Thermostat tells the floor whether a room wants heat |
 | `underfloor_heating.link` / `unlink` | Link or unlink another heating module |
 
+Every one of these services refuses a non-admin user. Other modules and
+automations (which call with no user) and admins may call them, so a script,
+Node-RED flow or AppDaemon app that calls them must run as an admin user or
+from an automation. Settings · Linked modules shows each module, what goes each
+way, the last request and both versions.
+
 ## Development
 
 ```sh
