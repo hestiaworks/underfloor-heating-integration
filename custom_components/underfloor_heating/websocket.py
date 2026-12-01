@@ -474,7 +474,7 @@ def save_areas_or_rooms(hass: HomeAssistant, cfg: Config) -> Config:
     if not area_mode(cfg):
         return normalize_rooms(cfg, room_info(hass, runtime.store.config, "room_thermostat" in runtime.store.links))
     names, rt_rooms = c.area_names(), c.rt_rooms()
-    if rt_too_old(runtime.store):
+    if rt_too_old(hass, runtime.store):
         raise _bad("Update Room Thermostat to 0.24 first, so its rooms keep deciding their floor", "loops")
     try:
         cfg = check_areas(cfg, names, rt_rooms)
@@ -483,9 +483,25 @@ def save_areas_or_rooms(hass: HomeAssistant, cfg: Config) -> Config:
     return settle_areas(cfg, rt_rooms, names)
 
 
-def rt_too_old(store) -> bool:
+def installed_version(hass: HomeAssistant, domain: str) -> str | None:
+    """The version of an integration as installed and loaded now, or None."""
+    from homeassistant.loader import async_get_loaded_integration
+
+    try:
+        version = async_get_loaded_integration(hass, domain).version
+    except Exception:  # noqa: BLE001 - not loaded (yet): the caller falls back to the link
+        return None
+    return str(version) if version else None
+
+
+def rt_too_old(hass: HomeAssistant, store) -> bool:
+    """The link records the version Room Thermostat had when it was made; what counts is the one
+    installed now, which an update raises without a new link."""
     link = store.links.get("room_thermostat")
-    return link is not None and AwesomeVersion(link.version) < AwesomeVersion(AREAS_FROM)
+    if link is None:
+        return False
+    version = installed_version(hass, "room_thermostat") or link.version
+    return AwesomeVersion(version) < AwesomeVersion(AREAS_FROM)
 
 
 def sensor_areas(hass: HomeAssistant) -> dict[str, str]:
@@ -531,7 +547,7 @@ def ws_areas(hass, connection, msg) -> None:
     connection.send_result(msg["id"], {
         "areas": areas,
         # A linked Room Thermostat older than 0.24 does not say which areas its rooms have.
-        "rt_update": rt_too_old(runtime.store),
+        "rt_update": rt_too_old(hass, runtime.store),
         "suggested": suggested,
     })
 

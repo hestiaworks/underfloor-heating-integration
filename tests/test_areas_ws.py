@@ -504,3 +504,18 @@ async def test_a_manual_loop_without_a_reading_gets_a_plain_problem(hass, house,
     p = next(p for p in c.problems if p.key == "sensor_missing")
     assert p.title == "No reading from sensor.toilet_temp for 2 h" and "kept as it is" not in p.detail
     assert "kept as it is" not in c.verdicts[4].reason
+
+
+async def test_an_old_link_with_room_thermostat_updated_since_is_not_too_old(hass, ufh, hass_ws_client, monkeypatch):
+    """The link records Room Thermostat's version when it was made (0.18 in a real house); what counts
+    is the version installed now."""
+    from custom_components.underfloor_heating import websocket as ws
+
+    runtime = rt(hass, ufh)
+    areas(hass, "Kitchen")
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.18.0")
+    monkeypatch.setattr(ws, "installed_version", lambda hass, domain: "0.24.0")
+    client = await hass_ws_client(hass)
+    assert (await ask(client, 1, "areas"))["rt_update"] is False
+    monkeypatch.setattr(ws, "installed_version", lambda hass, domain: None)  # not loaded: the link decides
+    assert (await ask(client, 2, "areas"))["rt_update"] is True
