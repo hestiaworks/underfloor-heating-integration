@@ -461,6 +461,7 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 @container page (max-width:760px){.lad,.ladhead{grid-template-columns:84px minmax(0,1fr) 72px;gap:8px}.lrow .act{grid-column:2 / -1;justify-content:flex-start}.drow{grid-template-columns:minmax(0,1fr) auto;row-gap:6px}.drow .status{justify-self:start;grid-column:1 / -1}.vrow{grid-template-columns:28px minmax(0,1fr);row-gap:8px}.vrow > :nth-child(n+3){grid-column:2 / -1}.vhead{display:none}.g4,.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.chart,.tl{padding:14px 16px 10px}.lhead{display:none}.lrow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px;padding:12px 16px}.lrow .share{margin-left:0;max-width:120px}.row .act{width:auto}.lrow .num,.lrow .rt{grid-column:2 / -1;text-align:left}.srow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}.srow .val{grid-column:2 / -1;grid-row:2;text-align:left}.srow .rolec{grid-column:3;grid-row:1}.row .lidx{width:28px}.tlrow{grid-template-columns:84px minmax(0,1fr) 40px}.tlax{margin:8px 40px 0 96px}}
 .lmeta{display:none}
 .crumb{display:flex;align-items:center;gap:10px}
+.back{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;margin-left:-6px;border:1px solid var(--line);border-radius:2px;background:transparent;color:var(--ink);font:500 20px/1 Barlow,sans-serif;cursor:pointer;flex:none}.back:hover{border-color:var(--muted)}
 .crumb a{font:400 13px/1 Barlow;color:var(--accent-ink);text-decoration:none}
 .crumb a:hover{text-decoration:underline}
 .crumb .sep{font:400 13px/1 Barlow;color:var(--disabled)}
@@ -1516,11 +1517,11 @@ class UnderfloorHeatingPage extends HTMLElement {
     const status = this._data?.status || "Idle";
     const label = { Guard: "Guard", Summer: "Summer", Heating: "Heating", Idle: "Idle" }[status] || status;
     if (this._s.setup && this._s.guide) {
-      return `<div class="appbar"><span class="mark"></span><div class="crumb"><a href="#" data-act="guide-done">Underfloor heating</a><span class="sep">/</span><div class="appname">Calibrate flow</div></div><span class="spacer"></span>
+      return `<div class="appbar"><button class="back" data-act="guide-done" aria-label="Back to Underfloor heating">‹</button><div class="crumb"><a href="#" data-act="guide-done">Underfloor heating</a><span class="sep">/</span><div class="appname">Calibrate flow</div></div><span class="spacer"></span>
         <button class="btn quiet" data-act="guide-done">Close</button></div>`;
     }
     if (this._s.setup) {
-      return `<div class="appbar"><span class="mark"></span><div class="crumb"><a href="#" data-act="setup-exit">Underfloor heating</a><span class="sep">/</span><div class="appname">Set up</div></div><span class="spacer"></span>
+      return `<div class="appbar"><button class="back" data-act="setup-exit" aria-label="Back to Underfloor heating">‹</button><div class="crumb"><a href="#" data-act="setup-exit">Underfloor heating</a><span class="sep">/</span><div class="appname">Set up</div></div><span class="spacer"></span>
         <span class="small hide-sm">Step ${this._s.setup} of 4</span><button class="btn quiet" data-act="setup-exit">Finish later</button></div>`;
     }
     const right = this._s.tab === "Settings"
@@ -1825,7 +1826,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       const tz = this._tz();
       const to = isoDayIn(new Date(), tz);
       const back = (n) => isoDayIn(new Date(Date.now() - n * 86400000), tz);
-      this._xvs = { hx: { span: "7d", from: back(6), to, compare: true, cmp: "previous" },
+      this._xvs = { hx: { span: "7d", from: back(6), to, compare: false, cmp: "previous" },
         ax: { span: "24h", from: back(2), to, compare: false, cmp: "previous" } };
     }
     return this._xvs[which];
