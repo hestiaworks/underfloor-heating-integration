@@ -653,9 +653,6 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 /* 0.4.4: the Chart kit's toolbars, and the loop lanes with their names */
 /* the kit's readout tail is .bc-v.wrap; the settings layout's .wrap must not reach it */
 .bc-read .bc-v.wrap{display:inline;max-width:none;margin:0;padding:0;gap:0;grid-template-columns:none}
-.cdates{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cdates .inp{width:auto;min-width:0}
-.cmpw{display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;max-width:100%}
 .dd{flex:none;max-width:100%}
 .dd-btn{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .legend .lgk{display:inline-flex;align-items:center;gap:6px;align-self:center}
@@ -667,8 +664,6 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .ck.tlk .ck-lane .ln{padding-right:10px;text-overflow:ellipsis}
 .ck.tlk .ck-lane .ls{display:none}
 @container page (max-width:760px){
- .cdates{flex-basis:100%}
- .cdates .inp{flex:1 1 110px;width:auto}
  .dd-opt{white-space:normal;height:auto;min-height:36px;padding-top:9px;padding-bottom:9px;line-height:1.3}
  .ck.tlk{--pl:34px}
  .ck.tlk .ck-lane .lf{display:none}
@@ -1200,6 +1195,507 @@ class ChartKit {
 }
 // ===================================================== end of the Chart kit ======================
 
+// =================================================================================================
+// Period picker kit — the one period picker every chart page uses, as the Boiler's History had it:
+// ‹ › step the period, the period button opens presets beside a two-month calendar (one month, as a
+// sheet from the bottom, on a phone), and "vs" opens what to compare with. Self-contained, so it is
+// copied whole between the Boiler, Room Thermostat and Underfloor heating pages: add PK_STYLES to the
+// page's styles, make one `new PeriodKit({ render, tz })`, send it every click whose data-act starts
+// with "pp-" and call `kit.place(root)` after each render. A picker is drawn with `kit.bar(key, cfg)`
+// and read with `kit.sel(key, cfg)`; what it holds (the period, the comparison, an open panel and its
+// draft) is kept per key in the kit, so a redraw keeps it. Days are Home Assistant's (tz()).
+// cfg:
+//   presets   the periods offered, in order: h6 h24 d3 (rolling up to now), today yesterday last7
+//             last30 last90 month lastmonth since, custom (the calendar)
+//   initial   the preset a fresh picker shows
+//   compare   the comparisons offered, in order: previous before_module lastyear custom none; [] = none
+//   first     the earliest day that can be picked (YYYY-MM-DD), or null
+//   maxDays   the longest period in days, or null
+//   since     the first day of "Since this module", or null (the preset is then off)
+//   before    [first, last] days of "Before this module", or null (the comparison is then off)
+//   yearDays  last year as this many days back (364 keeps the weekday); default the same date
+//   note      (draft, isCompare) => words added to the panel's footer, or null
+//   onChange  (sel) => …, after a period or a comparison is applied or stepped
+// sel: { preset, label, rolling, hours (rolling) | null, days [first, last] | null, start, end (seconds),
+//   cmp: { kind: previous | lastyear | before_module | custom | none, label, days [first, last] | null,
+//   shiftDays (custom on hours: the same hours that many days before) | null, start, end (seconds) | null } }
+// =================================================================================================
+const PK_STYLES = `
+.pk-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pk-group{position:relative;display:inline-flex;gap:4px;align-items:center;min-width:0}
+.pk-vs{font:400 13px/1.45 Barlow,sans-serif;color:var(--muted)}
+.pk-nav{height:28px;width:36px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:2px;background:var(--raised);color:var(--ink);font:600 16px/1 Barlow,sans-serif;cursor:pointer;white-space:nowrap}
+.pk-nav:disabled{color:var(--disabled);opacity:.45;cursor:default}
+.pk-btn{height:36px;min-width:0;padding:0 32px 0 12px;background:var(--canvas);border:1px solid var(--line);border-radius:2px;font:600 14px/1 Barlow,sans-serif;color:var(--ink);position:relative;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;text-align:left}
+.pk-btn::after{content:'▾';position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.pk-nav:focus-visible,.pk-btn:focus-visible,.pk-act:focus-visible,.pk-presets button:focus-visible,.pk-grid button:focus-visible,.pk-mh button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.pk-scrim{position:fixed;inset:0;z-index:29}
+.pk-panel{position:absolute;top:calc(100% + 8px);left:0;z-index:30;display:grid;width:max-content;grid-template-columns:220px auto;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:calc(100vw - 32px);text-align:left}
+.pk-presets{display:flex;flex-direction:column;padding:8px;border-right:1px solid var(--line);gap:2px}
+.pk-title{font:600 11px/1 Barlow,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:8px 10px 6px}
+.pk-presets button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:8px 10px;border:0;border-radius:2px;background:none;color:var(--ink);font:400 14px/1.2 Barlow,sans-serif;cursor:pointer}
+.pk-presets button .meta{font-size:12px;color:var(--muted)}
+.pk-presets button.on{background:var(--wash);box-shadow:inset 3px 0 0 var(--accent)}
+.pk-presets button:disabled{color:var(--disabled);cursor:default}
+.pk-presets button:disabled .meta{color:var(--disabled)}
+.pk-cals{display:flex;flex-direction:column;min-width:0}
+.pk-months{display:flex;gap:24px;padding:16px 20px}
+.pk-mh{display:flex;align-items:center;justify-content:space-between;gap:8px;font:600 14px/1 Barlow,sans-serif;color:var(--ink);margin-bottom:12px;min-height:28px}
+.pk-mh button{width:28px;height:28px;border:0;background:none;color:var(--ink);font-size:16px;cursor:pointer;border-radius:2px}
+.pk-mh button:disabled{visibility:hidden}
+.pk-month.second .pk-mh button[data-v$="|-1"]{visibility:hidden}
+.pk-grid{display:grid;grid-template-columns:repeat(7,36px);gap:2px}
+.pk-grid .dow{font:600 11px/1 Barlow,sans-serif;color:var(--muted);text-align:center;padding:6px 0}
+.pk-grid button{height:36px;border:0;background:none;color:var(--ink);font:400 14px/1 Barlow,sans-serif;cursor:pointer;border-radius:2px;font-variant-numeric:tabular-nums}
+.pk-grid button.in{background:var(--wash)}
+.pk-grid button.end{background:var(--accent);color:var(--on-accent);font-weight:700}
+.pk-grid button.today{box-shadow:inset 0 0 0 1px var(--line)}
+.pk-grid button:disabled{color:var(--disabled);cursor:default}
+.pk-grid .blank{visibility:hidden}
+.pk-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 20px;border-top:1px solid var(--line)}
+.pk-foot .pk-sel{min-width:0;flex:1 1 180px;font:400 13px/1.45 Barlow,sans-serif;color:var(--muted)}
+.pk-act{height:28px;padding:0 12px;display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:2px;background:var(--raised);color:var(--ink);font:600 13px/1 Barlow,sans-serif;cursor:pointer;white-space:nowrap}
+.pk-act.quiet{background:transparent;border-color:transparent;color:var(--muted)}
+.pk-act.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.pk-act:disabled{opacity:.45;cursor:default}
+@container page (max-width:760px){
+ .pk-panel{position:fixed;left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;max-height:88vh;overflow:auto;grid-template-columns:1fr;border-radius:12px 12px 0 0;padding-bottom:env(safe-area-inset-bottom, 0px)}
+ .pk-presets{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line);gap:6px}
+ .pk-title{width:100%}
+ .pk-presets button{border:1px solid var(--line);padding:8px 12px}
+ .pk-presets button .meta{display:none}
+ .pk-months{justify-content:center;padding:16px}
+ .pk-month.first{display:none}
+ .pk-month.second .pk-mh button[data-v$="|-1"]:not(:disabled){visibility:visible}
+ .pk-scrim{background:rgba(0,0,0,.5)}
+ .pk-month{flex:1;max-width:420px}
+ .pk-grid{grid-template-columns:repeat(7,minmax(36px,1fr))}
+ .pk-foot{padding:12px 16px}
+}
+`;
+
+class PeriodKit {
+  /** host: { render(), tz() } — the page redraws itself and knows Home Assistant's time zone. */
+  constructor(host) {
+    this.host = host;
+    this.st = {};
+    this.cfg = {};
+    this.open = null; // { key, which: "range" | "cmp", draft }
+  }
+
+  static PRESETS = {
+    h6: ["Last 6 h", 6], h24: ["Last 24 h", 24], d3: ["Last 3 days", 72],
+    today: ["Today"], yesterday: ["Yesterday"], last7: ["Last 7 days"], last30: ["Last 30 days"], last90: ["Last 90 days"],
+    month: ["This month"], lastmonth: ["Last month"], since: ["Since this module"], custom: ["Custom range"],
+  };
+
+  static COMPARE = { previous: "Previous period", before_module: "Before this module ≈", lastyear: "Same period last year", custom: "Custom range", none: "Nothing" };
+
+  static esc(v) {
+    return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  // ---- days as YYYY-MM-DD; noon keeps a day clear of DST edges -----------------------------------
+
+  static dOf(iso) { return new Date(iso + "T12:00"); }
+  static isoOf(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+  static addDays(iso, n) { const d = PeriodKit.dOf(iso); d.setDate(d.getDate() + n); return PeriodKit.isoOf(d); }
+  static addMonths(iso, n) { const d = PeriodKit.dOf(iso); d.setDate(1); d.setMonth(d.getMonth() + n); return PeriodKit.isoOf(d); }
+  static monthEnd(iso) { const d = PeriodKit.dOf(iso); d.setMonth(d.getMonth() + 1, 0); return PeriodKit.isoOf(d); }
+  static daysIn(a, b) { return Math.round((PeriodKit.dOf(b) - PeriodKit.dOf(a)) / 86400000) + 1; }
+  static minIso(a, b) { return a < b ? a : b; }
+  static maxIso(a, b) { return a > b ? a : b; }
+  static yearBack(iso) { const d = PeriodKit.dOf(iso); d.setFullYear(d.getFullYear() - 1); return PeriodKit.isoOf(d); }
+  static dayMon(iso) { const d = PeriodKit.dOf(iso); return `${d.getDate()} ${d.toLocaleDateString([], { month: "short" })}`; }
+  static monthName(iso, withYear) { return PeriodKit.dOf(iso).toLocaleDateString([], withYear ? { month: "long", year: "numeric" } : { month: "long" }); }
+
+  /** "16 Nov", "10 – 16 Nov", "28 Oct – 3 Nov", "October" (a whole month), with the year when not this one. */
+  static fmtRange(a, b, thisYear = String(new Date().getFullYear())) {
+    const yr = !a.startsWith(thisYear) || !b.startsWith(thisYear);
+    if (a === b) return PeriodKit.dayMon(a) + (yr ? ` ${a.slice(0, 4)}` : "");
+    if (a.endsWith("-01") && b === PeriodKit.monthEnd(a)) return PeriodKit.monthName(a, yr);
+    if (a.slice(0, 7) === b.slice(0, 7)) return `${PeriodKit.dOf(a).getDate()} – ${PeriodKit.dayMon(b)}${yr ? ` ${b.slice(0, 4)}` : ""}`;
+    return `${PeriodKit.dayMon(a)} – ${PeriodKit.dayMon(b)}${yr ? ` ${b.slice(0, 4)}` : ""}`;
+  }
+
+  // ---- moments in Home Assistant's time zone ------------------------------------------------------
+
+  static dayIn(t, tz) {
+    try { return new Intl.DateTimeFormat("en-CA", { timeZone: tz || undefined, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t * 1000)); }
+    catch (_e) { return PeriodKit.isoOf(new Date(t * 1000)); }
+  }
+
+  static hmIn(t, tz) {
+    try { return new Intl.DateTimeFormat("en-GB", { timeZone: tz || undefined, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(t * 1000)); }
+    catch (_e) { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
+  }
+
+  /** Seconds at a day's midnight in a time zone; asking the zone's clock twice covers a DST edge. */
+  static midnight(iso, tz) {
+    const [y, mo, d] = iso.split("-").map(Number);
+    const want = Date.UTC(y, mo - 1, d);
+    try {
+      const f = new Intl.DateTimeFormat("en-US", { timeZone: tz || undefined, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+      let t = want;
+      for (let i = 0; i < 3; i++) {
+        const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+        const wall = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute), Number(p.second));
+        if (!Number.isFinite(wall)) throw new Error("unreadable");
+        if (wall === want) break;
+        t += want - wall;
+      }
+      return t / 1000;
+    } catch (_e) {
+      return new Date(y, mo - 1, d).getTime() / 1000;
+    }
+  }
+
+  /** "30 Nov 14:00 – 20:00", "29 Nov 14:00 – 30 Nov 14:00" */
+  static fmtMoments(t0, t1, tz) {
+    const a = PeriodKit.dayIn(t0, tz), b = PeriodKit.dayIn(t1, tz);
+    const yr = b.slice(0, 4) !== PeriodKit.dayIn(Date.now() / 1000, tz).slice(0, 4) ? ` ${b.slice(0, 4)}` : "";
+    return a === b ? `${PeriodKit.dayMon(a)}${yr} ${PeriodKit.hmIn(t0, tz)} – ${PeriodKit.hmIn(t1, tz)}`
+      : `${PeriodKit.dayMon(a)} ${PeriodKit.hmIn(t0, tz)} – ${PeriodKit.dayMon(b)}${yr} ${PeriodKit.hmIn(t1, tz)}`;
+  }
+
+  // ---- state --------------------------------------------------------------------------------------
+
+  tz() { return this.host.tz?.(); }
+  today() { return PeriodKit.dayIn(Date.now() / 1000, this.tz()); }
+  /** Now, to the minute: a question about a rolling period stays the same for a minute. */
+  now() { return Math.floor(Date.now() / 60000) * 60; }
+
+  state(key, cfg) {
+    if (cfg) this.cfg[key] = cfg;
+    const c = this.cfg[key] || {};
+    if (!this.st[key]) {
+      const p = c.initial || (c.presets || ["last7"])[0];
+      this.st[key] = { period: this._periodOf(p, c) || { preset: "custom", start: this.today(), end: this.today() }, cmp: { kind: "none" } };
+    }
+    return this.st[key];
+  }
+
+  /** Set a picker from the page (a preset key, or {start, end} days), as if it had been applied. */
+  set(key, { period, cmp } = {}, quiet = false) {
+    const s = this.state(key), c = this.cfg[key] || {};
+    if (period) s.period = typeof period === "string" ? this._periodOf(period, c) || s.period : { preset: "custom", ...period };
+    if (cmp) s.cmp = typeof cmp === "string" ? { kind: cmp } : cmp;
+    if (!quiet) this._changed(key);
+  }
+
+  _hours(preset) { return PeriodKit.PRESETS[preset]?.[1] || null; }
+
+  /** A preset's period: rolling hours, or days; null when it cannot be had (Since, before a takeover). */
+  _periodOf(preset, c) {
+    if (this._hours(preset)) return { preset, hours: this._hours(preset) };
+    const t = this.today(), A = PeriodKit.addDays, M = PeriodKit.addMonths;
+    const r = {
+      today: [t, t], yesterday: [A(t, -1), A(t, -1)], last7: [A(t, -6), t], last30: [A(t, -29), t], last90: [A(t, -89), t],
+      month: [t.slice(0, 8) + "01", t], lastmonth: [M(t, -1), PeriodKit.monthEnd(M(t, -1))],
+      since: c.since ? [c.since, t] : null,
+    }[preset];
+    return r ? { preset, start: r[0], end: r[1] } : null;
+  }
+
+  /** The period as moments: rolling hours end now; days run from the first midnight to the one after the last. */
+  _window(p) {
+    if (p.hours) { const end = this.now(); return [end - p.hours * 3600, end]; }
+    if (p.t0 != null) return [p.t0, p.t1];
+    const tz = this.tz();
+    return [PeriodKit.midnight(p.start, tz), PeriodKit.midnight(PeriodKit.addDays(p.end, 1), tz)];
+  }
+
+  _periodLabel(p) {
+    if (p.hours) return PeriodKit.PRESETS[p.preset][0];
+    if (p.t0 != null) return PeriodKit.fmtMoments(p.t0, p.t1, this.tz());
+    if (p.preset === "today" && p.start === this.today()) return "Today";
+    if (p.preset === "yesterday") return "Yesterday";
+    if (p.preset === "month") return PeriodKit.monthName(p.start);
+    if (p.preset === "since") return `Since ${PeriodKit.dayMon(p.start)}`;
+    return PeriodKit.fmtRange(p.start, p.end, this.today().slice(0, 4));
+  }
+
+  /** The comparison's days (days periods) or moments (hours), or null when there is none. */
+  _cmpOf(cmp, p, c) {
+    const kind = cmp.kind;
+    if (kind === "none" || !kind) return null;
+    const hours = p.hours || p.t0 != null;
+    if (hours) {
+      const [t0, t1] = this._window(p), len = t1 - t0;
+      const back = (days) => ({ start: t0 - days * 86400, end: t1 - days * 86400, shiftDays: days });
+      if (kind === "previous") return { start: t0 - len, end: t1 - len };
+      if (kind === "lastyear") {
+        const d = PeriodKit.dayIn(t1, this.tz());
+        return back(c.yearDays || PeriodKit.daysIn(PeriodKit.yearBack(d), d) - 1);
+      }
+      if (kind === "custom" && cmp.start) return back(PeriodKit.daysIn(cmp.start, PeriodKit.dayIn(t1 - 1, this.tz())) - 1);
+      if (kind === "before_module" && c.before) return { days: c.before };
+      return null;
+    }
+    const n = PeriodKit.daysIn(p.start, p.end), A = PeriodKit.addDays;
+    if (kind === "previous") return { days: [A(p.start, -n), A(p.start, -1)] };
+    if (kind === "lastyear") return { days: c.yearDays ? [A(p.start, -c.yearDays), A(p.end, -c.yearDays)] : [PeriodKit.yearBack(p.start), PeriodKit.yearBack(p.end)] };
+    if (kind === "custom" && cmp.start) return { days: [cmp.start, cmp.end] };
+    if (kind === "before_module" && c.before) return { days: c.before };
+    return null;
+  }
+
+  _cmpLabel(cmp, p, c) {
+    const kind = cmp.kind || "none";
+    if (kind === "custom") {
+      const r = this._cmpOf(cmp, p, c);
+      if (!r) return "Custom range";
+      return r.days ? PeriodKit.fmtRange(...r.days, this.today().slice(0, 4)) : `Same hours on ${PeriodKit.dayMon(cmp.start)}`;
+    }
+    return PeriodKit.COMPARE[kind] || PeriodKit.COMPARE.previous;
+  }
+
+  /** What a picker shows, for the page's questions. */
+  sel(key, cfg) {
+    const s = this.state(key, cfg), c = this.cfg[key] || {}, p = s.period;
+    const [start, end] = this._window(p);
+    const allowed = c.compare || [];
+    const kind = allowed.includes(s.cmp.kind) ? s.cmp.kind : "none";
+    const r = kind === "none" ? null : this._cmpOf({ ...s.cmp, kind }, p, c);
+    const tz = this.tz();
+    const cmp = !r ? { kind: "none", label: PeriodKit.COMPARE.none, days: null, shiftDays: null, start: null, end: null }
+      : { kind, label: this._cmpLabel({ ...s.cmp, kind }, p, c), days: r.days || null, shiftDays: r.shiftDays ?? null,
+        start: r.days ? PeriodKit.midnight(r.days[0], tz) : r.start, end: r.days ? PeriodKit.midnight(PeriodKit.addDays(r.days[1], 1), tz) : r.end };
+    return { preset: p.preset, label: this._periodLabel(p), rolling: !!p.hours, hours: p.hours || null,
+      days: p.hours || p.t0 != null ? null : [p.start, p.end], start, end, cmp };
+  }
+
+  _changed(key) {
+    const c = this.cfg[key];
+    if (c?.onChange) c.onChange(this.sel(key));
+  }
+
+  // ---- clicks: pp-open (key|range|cmp), pp-close, pp-preset (key|preset), pp-day (key|iso),
+  //      pp-month (key|±1), pp-apply (key), pp-step (key|±1) -------------------------------------
+
+  click(act, v) {
+    const i = v.indexOf("|");
+    const key = i < 0 ? v : v.slice(0, i), arg = i < 0 ? "" : v.slice(i + 1);
+    if (!this.cfg[key]) return;
+    const o = this.open && this.open.key === key ? this.open : null, d = o?.draft;
+    if (act === "pp-open") return this._openPanel(key, arg);
+    if (act === "pp-close") { this.open = null; }
+    else if (act === "pp-step") return this._step(key, Number(arg));
+    else if (act === "pp-preset" && d) this._pickPreset(key, arg);
+    else if (act === "pp-day" && d) this._pickDay(key, arg);
+    else if (act === "pp-month" && d) d.month = PeriodKit.addMonths(d.month, Number(arg));
+    else if (act === "pp-apply" && d) return this._apply(key);
+    this.host.render();
+  }
+
+  _openPanel(key, which) {
+    if (this.open && this.open.key === key && this.open.which === which) { this.open = null; this.host.render(); return; }
+    const s = this.state(key), c = this.cfg[key], p = s.period, t = this.today();
+    let draft;
+    if (which === "range") {
+      draft = p.hours ? { preset: p.preset, start: null, end: null, hours: p.hours }
+        : p.t0 != null ? { preset: "custom", start: PeriodKit.dayIn(p.t0, this.tz()), end: PeriodKit.dayIn(p.t1 - 1, this.tz()) }
+          : { preset: p.preset, start: p.start, end: p.end };
+    } else {
+      const kind = (c.compare || []).includes(s.cmp.kind) ? s.cmp.kind : "none";
+      const r = this._cmpOf({ ...s.cmp, kind }, p, c);
+      draft = { preset: kind, start: r?.days?.[0] || (kind === "custom" ? s.cmp.start : null) || null, end: r?.days?.[1] || (kind === "custom" ? s.cmp.end : null) || null };
+    }
+    draft.half = false;
+    draft.month = (draft.end || t).slice(0, 8) + "01";
+    this.open = { key, which, draft };
+    this.host.render();
+  }
+
+  _single(key) {
+    // A comparison for a period of hours is the same hours on another day: one day is picked.
+    const p = this.state(key).period;
+    return this.open?.which === "cmp" && (p.hours || p.t0 != null);
+  }
+
+  _pickPreset(key, k) {
+    const d = this.open.draft, c = this.cfg[key], p = this.state(key).period;
+    d.preset = k; d.half = false; d.hours = null;
+    if (this.open.which === "range") {
+      const r = this._periodOf(k, c);
+      if (r?.hours) { d.hours = r.hours; d.start = d.end = null; }
+      else if (r) { d.start = r.start; d.end = r.end; d.month = r.end.slice(0, 8) + "01"; }
+    } else if (k === "none") {
+      d.start = d.end = null;
+    } else if (k !== "custom") {
+      const r = this._cmpOf({ kind: k }, p, c);
+      if (r?.days) { d.start = r.days[0]; d.end = r.days[1]; d.month = d.end.slice(0, 8) + "01"; }
+      else if (r) { d.start = d.end = PeriodKit.dayIn(r.end - 1, this.tz()); d.month = d.end.slice(0, 8) + "01"; }
+    }
+  }
+
+  _pickDay(key, iso) {
+    const d = this.open.draft, c = this.cfg[key];
+    if (this._single(key)) { d.start = d.end = iso; d.half = false; }
+    else if (d.half && d.start) {
+      let a = PeriodKit.minIso(d.start, iso), b = PeriodKit.maxIso(d.start, iso);
+      if (c.maxDays && PeriodKit.daysIn(a, b) > c.maxDays) { if (iso < d.start) a = PeriodKit.addDays(b, -(c.maxDays - 1)); else b = PeriodKit.addDays(a, c.maxDays - 1); }
+      d.start = a; d.end = b; d.half = false;
+    } else { d.start = d.end = iso; d.half = true; }
+    d.preset = "custom"; d.hours = null;
+  }
+
+  _apply(key) {
+    const o = this.open, d = o.draft, s = this.state(key);
+    if (o.which === "range") {
+      if (d.hours) s.period = { preset: d.preset, hours: d.hours };
+      else if (d.start) s.period = { preset: d.preset, start: d.start, end: d.end };
+      else return;
+    } else {
+      if (d.preset === "custom" && !d.start) return;
+      s.cmp = d.preset === "custom" ? { kind: "custom", start: d.start, end: d.end } : { kind: d.preset };
+    }
+    this.open = null;
+    this._changed(key);
+    this.host.render();
+  }
+
+  /** ‹ › a period's length earlier or later: a month by months, rolling hours to the hours before. */
+  _step(key, dir) {
+    const s = this.state(key), c = this.cfg[key], p = s.period, t = this.today();
+    if (p.hours || p.t0 != null) {
+      const [t0, t1] = this._window(p), len = t1 - t0, now = this.now();
+      if (dir > 0 && t1 >= now) return;
+      const a = t0 + dir * len, b = t1 + dir * len;
+      // Back at now: the rolling preset it came from again.
+      s.period = b >= now - 60 ? { preset: p.from || p.preset, hours: len / 3600 } : { preset: "moments", from: p.from || p.preset, t0: a, t1: b };
+    } else {
+      let start, end;
+      if (p.start.endsWith("-01") && (p.end === PeriodKit.monthEnd(p.start) || p.preset === "month")) {
+        start = PeriodKit.addMonths(p.start, dir);
+        end = PeriodKit.minIso(PeriodKit.monthEnd(start), t);
+      } else {
+        const n = PeriodKit.daysIn(p.start, p.end);
+        start = PeriodKit.addDays(p.start, dir * n);
+        end = PeriodKit.addDays(p.end, dir * n);
+      }
+      if (start > t || (dir < 0 && c.first && end < c.first)) return;
+      end = PeriodKit.minIso(end, t);
+      const preset = (c.presets || []).filter((k) => !this._hours(k) && k !== "custom")
+        .find((k) => { const r = this._periodOf(k, c); return r && r.start === start && r.end === end; }) || "custom";
+      s.period = { preset, start, end };
+    }
+    this.open = null;
+    this._changed(key);
+    this.host.render();
+  }
+
+  // ---- drawing ------------------------------------------------------------------------------------
+
+  /** The picker: ‹ period › and, when comparisons are offered, "vs" and the comparison. */
+  bar(key, cfg) {
+    const s = this.state(key, cfg), c = this.cfg[key], p = s.period, E = PeriodKit.esc;
+    const o = this.open && this.open.key === key ? this.open.which : null;
+    const t = this.today();
+    const atEnd = p.hours || (p.t0 != null ? false : p.end >= t);
+    const atStart = !p.hours && p.t0 == null && c.first && p.start <= c.first;
+    const sel = this.sel(key);
+    const cmp = (c.compare || []).length ? `<span class="pk-vs">vs</span>
+      <div class="pk-group"><button type="button" class="pk-btn" data-act="pp-open" data-v="${E(key)}|cmp" aria-label="Compare with: ${E(sel.cmp.label)}" aria-haspopup="dialog" aria-expanded="${o === "cmp"}">${E(sel.cmp.label)}</button>${o === "cmp" ? this._panel(key) : ""}</div>` : "";
+    return `<div class="pk-bar" data-pk="${E(key)}">
+      <div class="pk-group"><button type="button" class="pk-nav" data-act="pp-step" data-v="${E(key)}|-1" aria-label="Previous period" ${atStart ? "disabled" : ""}>‹</button>
+        <button type="button" class="pk-btn" data-act="pp-open" data-v="${E(key)}|range" aria-label="Period: ${E(sel.label)}" aria-haspopup="dialog" aria-expanded="${o === "range"}">${E(sel.label)}</button>
+        <button type="button" class="pk-nav" data-act="pp-step" data-v="${E(key)}|1" aria-label="Next period" ${atEnd ? "disabled" : ""}>›</button>${o === "range" ? this._panel(key) : ""}</div>${cmp}</div>`;
+  }
+
+  _panel(key) {
+    const o = this.open, d = o.draft, isCmp = o.which === "cmp", c = this.cfg[key], p = this.state(key).period;
+    const t = this.today(), tz = this.tz(), E = PeriodKit.esc, K = E(key);
+    const first = c.first || null;
+    const thisYear = t.slice(0, 4);
+    const fr = (a, b) => PeriodKit.fmtRange(a, b, thisYear);
+    let presets;
+    if (isCmp) {
+      presets = (c.compare || []).map((k) => {
+        if (k === "none") return [k, "Nothing", "this period only"];
+        if (k === "custom") return [k, "Custom range", this._single(key) ? "the same hours on a day you pick" : "pick on the calendar"];
+        const r = this._cmpOf({ kind: k }, p, c);
+        if (k === "before_module") return [k, "Before this module", r ? `${fr(...r.days)} · estimated` : "this module has not taken over yet", !r];
+        const early = r && first && (r.days ? r.days[0] : PeriodKit.dayIn(r.start, tz)) < first;
+        const what = !r ? "" : r.days ? fr(...r.days) : PeriodKit.fmtMoments(r.start, r.end, tz);
+        if (k === "lastyear") return [k, "Same period last year", early || !r ? "not enough data yet" : what, early || !r];
+        return [k, "Previous period", `${what} · same length`];
+      });
+    } else {
+      presets = (c.presets || []).map((k) => {
+        const label = PeriodKit.PRESETS[k]?.[0] || k;
+        if (k === "custom") return [k, label, "pick on the calendar"];
+        const r = this._periodOf(k, c);
+        if (!r) return [k, label, "this module has not taken over yet", true];
+        if (r.hours) return [k, label, "up to now"];
+        const meta = k === "since" ? `from ${PeriodKit.dayMon(r.start)}` : k === "lastmonth" ? PeriodKit.monthName(r.start) : fr(r.start, r.end);
+        return [k, label, meta];
+      });
+    }
+    const title = isCmp ? "Compare with" : "Show";
+    const presetHtml = presets.map(([k, label, meta, dis]) =>
+      `<button type="button" class="${d.preset === k ? "on" : ""}" data-act="pp-preset" data-v="${K}|${k}" ${dis ? "disabled" : ""}><span>${E(label)}</span><span class="meta">${E(meta)}</span></button>`).join("");
+
+    // While a range is half picked, days that would make it longer than maxDays are off.
+    const far = (iso) => c.maxDays && d.half && d.start && PeriodKit.daysIn(PeriodKit.minIso(iso, d.start), PeriodKit.maxIso(iso, d.start)) > c.maxDays;
+    // The same hours on another day: the day these hours end on, or a later one, is not another day.
+    const lastDay = this._single(key) ? PeriodKit.dayIn(this._window(p)[1] - 1, tz) : null;
+    const month = (m, cls, navPrev, navNext) => {
+      const offset = (PeriodKit.dOf(m).getDay() + 6) % 7, last = PeriodKit.monthEnd(m);
+      const cells = [];
+      for (let i = 0; i < offset; i++) cells.push(`<span class="blank"></span>`);
+      for (let iso = m; iso <= last; iso = PeriodKit.addDays(iso, 1)) {
+        const off = iso > t || (first && iso < first) || far(iso) || (lastDay && iso >= lastDay);
+        let mark = "";
+        if (!off && d.start && iso >= d.start && iso <= d.end) mark = iso === d.start || iso === d.end ? "end" : "in";
+        cells.push(`<button type="button" class="${mark}${iso === t ? " today" : ""}" data-act="pp-day" data-v="${K}|${iso}" aria-label="${E(PeriodKit.dayMon(iso))}" ${off ? "disabled" : ""}>${PeriodKit.dOf(iso).getDate()}</button>`);
+      }
+      const back = `<button type="button" data-act="pp-month" data-v="${K}|-1" aria-label="Earlier month" ${!navPrev ? "disabled" : ""}>‹</button>`;
+      const fwd = `<button type="button" data-act="pp-month" data-v="${K}|1" aria-label="Later month" ${!navNext ? "disabled" : ""}>›</button>`;
+      return `<div class="pk-month${cls}"><div class="pk-mh">${back}<span>${E(PeriodKit.monthName(m, true))}</span>${fwd}</div><div class="pk-grid">${
+        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((w) => `<span class="dow">${w}</span>`).join("")}${cells.join("")}</div></div>`;
+    };
+    // Two months, ending at the one in view; on a phone only the later one shows.
+    const firstMonth = first ? first.slice(0, 8) + "01" : null, thisMonth = t.slice(0, 8) + "01";
+    const later = PeriodKit.minIso(d.month, thisMonth), earlier = PeriodKit.addMonths(later, -1);
+    const canBack = (m) => !firstMonth || PeriodKit.addMonths(m, -1) >= firstMonth;
+    const months = month(earlier, " first", canBack(earlier), false) + month(later, " second", canBack(later) || canBack(earlier), later < thisMonth);
+
+    let selText;
+    if (isCmp && d.preset === "none") selText = "No comparison";
+    else if (!isCmp && d.hours) selText = `${PeriodKit.PRESETS[d.preset][0]} · up to now`;
+    else if (this._single(key) && (d.start || d.preset !== "custom")) {
+      const r = this._cmpOf(d.preset === "custom" ? { kind: "custom", start: d.start } : { kind: d.preset }, p, c);
+      selText = !r ? "No comparison" : r.days ? `${fr(...r.days)} · ${PeriodKit.daysIn(...r.days)} days`
+        : `${PeriodKit.fmtMoments(r.start, r.end, tz)} · ${d.preset === "previous" ? "same length" : "the same hours"}`;
+    } else if (!d.start) selText = isCmp && !this._single(key) ? "No comparison" : "Tap a day";
+    else if (d.half) selText = `${PeriodKit.dayMon(d.start)} · tap another day for a range`;
+    else { const n = PeriodKit.daysIn(d.start, d.end); selText = `${fr(d.start, d.end)} · ${n} ${n === 1 ? "day" : "days"}`; }
+    const note = c.note && d.start && !(isCmp && d.preset === "none") ? c.note(d, isCmp) || "" : "";
+    const ready = isCmp ? d.preset !== "custom" || !!d.start : !!(d.hours || d.start);
+    return `<div class="pk-scrim" data-act="pp-close" data-v="${K}"></div><div class="pk-panel${isCmp ? " cmp" : ""}" role="dialog" aria-label="${title}">
+      <div class="pk-presets"><div class="pk-title">${title}</div>${presetHtml}</div>
+      <div class="pk-cals"><div class="pk-months">${months}</div>
+        <div class="pk-foot"><span class="pk-sel">${E(selText + note)}</span><button type="button" class="pk-act quiet" data-act="pp-close" data-v="${K}">Cancel</button><button type="button" class="pk-act primary" data-act="pp-apply" data-v="${K}" ${ready ? "" : "disabled"}>Apply</button></div></div></div>`;
+  }
+
+  /** After a render: an open panel is moved left until it sits on the screen (the phone sheet is full width). */
+  place(root) {
+    const vw = window.innerWidth || document.documentElement.clientWidth;
+    for (const panel of root.querySelectorAll(".pk-panel")) {
+      panel.style.transform = "";
+      if (getComputedStyle(panel).position === "fixed") continue;
+      const box = panel.getBoundingClientRect();
+      const over = box.right - (vw - 16);
+      const shift = over > 0 ? Math.max(over, 0) : 0;
+      const left = box.left - shift;
+      const fix = left < 16 ? shift - (16 - left) : shift;
+      if (fix > 0) panel.style.transform = `translateX(-${Math.ceil(fix)}px)`;
+    }
+  }
+}
+// ===================================================== end of the Period picker kit ===============
+
 class UnderfloorHeatingPage extends HTMLElement {
   constructor() {
     super();
@@ -1208,6 +1704,8 @@ class UnderfloorHeatingPage extends HTMLElement {
     this._data = null;
     // The Chart kit keeps what each chart shows (zoom, the moment read, hidden series) across redraws.
     this._ck = new ChartKit({ render: () => this._render() });
+    // The Period picker kit keeps each picker's period and comparison: History ("hx") and the floor's request ("ax").
+    this._pk = new PeriodKit({ render: () => this._render(), tz: () => this._tz() });
     this._settings = null;
     this._draft = null;
     this._error = null;
@@ -1318,6 +1816,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const act = el.dataset.act;
     const v = el.dataset.v;
     if (act.startsWith("ck-")) { this._ck.click(act, v); return; }
+    if (act.startsWith("pp-")) { this._pk.click(act, v); return; }
     if (act === "noop") return;
     if (act === "tab") this._set({ tab: v, setup: null, openInfo: null, openDd: null });
     else if (act === "info") this._set({ openInfo: this._s.openInfo === v ? null : v });
@@ -1325,7 +1824,6 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "dd") this._set({ openDd: this._s.openDd === v ? null : v, openInfo: null });
     else if (act === "dd-close") this._set({ openDd: null });
     else if (act === "dd-pick") { const i = v.lastIndexOf("|"); this._s.openDd = null; this._ddPick(v.slice(0, i), v.slice(i + 1)); }
-    else if (act === "hx-span" || act === "ax-span") this._spanPick(act === "hx-span" ? "hx" : "ax", v);
     else if (act === "ask-open") this._set({ askOpen: !this._s.askOpen });
     else if (act === "ask-confirm") this._set({ askConfirm: v === "1" });
     else if (act === "ask-check") { this._s.askConfirm = false; this._ws({ type: "underfloor_heating/ask/check", start: v === "start" }).then(() => this._render()); }
@@ -1475,7 +1973,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       ? `<main><div class="empty">Connecting to the manifold…</div></main>`
       : this._s.setup ? this._setupPage()
         : tab === "Now" ? this._now() : tab === "History" ? this._historyTab() : this._settingsTab();
-    const html = `<style>${STYLES}${CK_STYLES}</style><div class="bp">${this._appbar()}${this._s.setup ? "" : this._tabs()}${
+    const html = `<style>${STYLES}${CK_STYLES}${PK_STYLES}</style><div class="bp">${this._appbar()}${this._s.setup ? "" : this._tabs()}${
       this._error ? `<div class="notice error" role="alert">${esc(this._error)}</div>` : ""}${body}</div>`;
     if (html === this._html) return;
     this._html = html;
@@ -1511,6 +2009,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       const shift = box.right > vw - 8 ? vw - 8 - box.right : box.left < 8 ? 8 - box.left : 0;
       if (shift) menu.style.transform = `translateX(${Math.round(shift)}px)`;
     }
+    this._pk.place(this._root);
   }
 
   _appbar() {
@@ -1746,18 +2245,18 @@ class UnderfloorHeatingPage extends HTMLElement {
   }
 
   _askChart() {
-    const v = this._xv("ax");
-    const controls = this._axControls();
+    const sel = this._sel("ax");
+    const controls = this._pk.bar("ax", this._pkCfg("ax"));
     const wait = (text) => `<div class="chart"><div class="ck-top"><span class="small"></span><div class="ck-ctl">${controls}</div></div><div class="empty">${esc(text)}</div></div>`;
     const msg = this._axMsg();
     if (!msg) return wait("Pick a first day on or before the last day.");
-    const ans = this._need("ask", msg, this._rolls(v));
+    const ans = this._need("ask", msg, this._rolls(sel));
     if (!ans) return wait("Loading the chart…");
     if (ans.error) return wait(ans.error);
     const hc = ans.data;
     const P = UnderfloorHeatingPage;
     const cur = P._dense(hc, ["sup", "ret", "ask"]);
-    const c = v.compare && hc.compare ? hc.compare : null;
+    const c = sel.cmp.kind !== "none" && hc.compare ? hc.compare : null;
     const shift = c ? hc.start - c.start : 0;
     const was = c ? P._dense(c, ["sup", "ret", "ask"], shift) : null;
     const half = cur.S / 2;
@@ -1804,14 +2303,8 @@ class UnderfloorHeatingPage extends HTMLElement {
       },
       legend: [{ id: "sup", label: "Supply", swc: "sw", sw: `background:${colour.sup}` }, { id: "ret", label: "Return", swc: "sw", sw: `background:${colour.ret}` },
         { id: "ask", label: "Boiler asked", swc: "sw dash", sw: "" }],
-      extras: was ? `<span class="small lgk">faint lines: ${esc(this._cmpLabel("ax"))}</span>` : "",
+      extras: was ? `<span class="small lgk">faint lines: ${esc(sel.cmp.label.toLowerCase())}</span>` : "",
     });
-  }
-
-  _axControls() {
-    const v = this._xv("ax");
-    const seg = this._rangeSeg("ax-span", v.span, [["6h", "6 h"], ["24h", "24 h"], ["3d", "3 d"], ["custom", "Custom"]]);
-    return `${seg}${v.span === "custom" ? this._cdates("ax", v) : ""}${this._cmpPick("ax")}`;
   }
 
   // ---- Ranges, comparisons and answers for every chart (0.4.4: each one is the Chart kit's) ------
@@ -1820,51 +2313,53 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _today() { return isoDayIn(new Date(), this._tz()); }
 
-  /** What each group of charts shows: History (hx) and the floor's request on Now (ax). Days are Home Assistant's. */
-  _xv(which) {
-    if (!this._xvs) {
-      const tz = this._tz();
-      const to = isoDayIn(new Date(), tz);
-      const back = (n) => isoDayIn(new Date(Date.now() - n * 86400000), tz);
-      this._xvs = { hx: { span: "7d", from: back(6), to, compare: false, cmp: "previous" },
-        ax: { span: "24h", from: back(2), to, compare: false, cmp: "previous" } };
-    }
-    return this._xvs[which];
+  /**
+   * What each group of charts shows — History (hx) and the floor's request on Now (ax) — is the
+   * Period picker kit's: a period and a comparison each, the comparison off until one is picked.
+   */
+  _pkCfg(which) {
+    const common = { compare: ["previous", "lastyear", "custom", "none"], yearDays: 364,
+      onChange: () => { for (const key of this._chartKeys(which)) this._ck.reset(key); this._render(); } };
+    return which === "hx"
+      ? { ...common, presets: ["h24", "today", "yesterday", "last7", "last30", "month", "lastmonth", "custom"], initial: "last7", first: this._hxFirst || null }
+      : { ...common, presets: ["h6", "h24", "d3", "today", "yesterday", "custom"], initial: "h24" };
   }
 
-  /** The custom days, or null when they make no sense. */
-  _days(v) {
-    const ok = /^\d{4}-\d{2}-\d{2}$/;
-    return ok.test(v.from) && ok.test(v.to) && v.from <= v.to ? { start: v.from, end: v.to } : null;
+  _sel(which) { return this._pk.sel(which, this._pkCfg(which)); }
+
+  /** The period as the history and chart commands take it: a rolling span or hours, days, or moments. */
+  _range(sel, rolling) {
+    if (sel.rolling) return rolling;
+    return sel.days ? { start: sel.days[0], end: sel.days[1] } : { start: sel.start, end: sel.end };
   }
 
-  /** The days a range covers, when it is whole days. */
-  _rangeDays(v) {
-    const t = this._today();
-    if (v.span === "custom") return this._days(v);
-    if (v.span === "7d") return { start: addDays(t, -6), end: t };
-    if (v.span === "30d") return { start: addDays(t, -29), end: t };
-    return null;
+  /** The comparison as they take it: previous, last year, the days picked, or the same hours on a day picked. */
+  _cmpMsg(sel) {
+    const c = sel.cmp;
+    if (c.kind === "none") return null;
+    if (c.kind === "previous") return { compare: "previous" };
+    if (c.kind === "lastyear") return { compare: "last_year" };
+    if (c.days) return { compare: "custom", compare_start: c.days[0], compare_end: c.days[1] };
+    const day = isoDayIn(new Date((sel.end - c.shiftDays * 86400 - 1) * 1000), this._tz());
+    return { compare: "custom", compare_start: day, compare_end: day };
   }
 
-  /** History's two questions: the day figures and the manifold chart. Null when the custom days make no sense. */
+  /** History's two questions: the day figures and the manifold chart. */
   _hxMsgs() {
-    const v = this._xv("hx");
-    const range = v.span === "custom" ? this._days(v) : { span: v.span };
-    if (!range) return null;
-    return { hist: { type: "underfloor_heating/history", ...range, compare: v.compare ? v.cmp : "none" },
-      chart: { type: "underfloor_heating/chart", ...range, ...(v.compare ? { compare: v.cmp } : {}) } };
+    const sel = this._sel("hx");
+    const range = this._range(sel, { span: "24h" });
+    const cmp = this._cmpMsg(sel);
+    return { hist: { type: "underfloor_heating/history", ...range, ...(cmp || { compare: "none" }) },
+      chart: { type: "underfloor_heating/chart", ...range, ...(cmp || {}) } };
   }
 
   _axMsg() {
-    const v = this._xv("ax");
-    const range = v.span === "custom" ? this._days(v) : { hours: { "6h": 6, "24h": 24, "3d": 72 }[v.span] };
-    if (!range) return null;
-    return { type: "underfloor_heating/ask/chart", ...range, ...(v.compare ? { compare: v.cmp } : {}) };
+    const sel = this._sel("ax");
+    return { type: "underfloor_heating/ask/chart", ...this._range(sel, { hours: sel.hours }), ...(this._cmpMsg(sel) || {}) };
   }
 
   /** A range that runs up to now goes stale: it is asked again every 5 minutes, the old answer shown meanwhile. */
-  _rolls(v) { return v.span !== "custom" || v.to >= this._today(); }
+  _rolls(sel) { return sel.rolling || (!!sel.days && sel.days[1] >= this._today()); }
 
   /**
    * The answer to a question, asked once and kept under the question it answers, so an answer for a
@@ -1898,14 +2393,7 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _chartKeys(which) { return which === "hx" ? ["tl", "mani", "heat", "pumph"] : ["ask"]; }
 
-  _spanPick(which, span) {
-    this._xv(which).span = span;
-    for (const key of this._chartKeys(which)) this._ck.reset(key);
-    this._render();
-  }
-
   _ddPick(key, value) {
-    if (key === "hx-cmp" || key === "ax-cmp") this._xv(key.slice(0, 2)).cmp = value;
     if ((key.startsWith("rs:") || key.startsWith("rf:")) && this._draft) {
       const area = key.slice(3);
       this._touchArea(area);
@@ -1915,50 +2403,6 @@ class UnderfloorHeatingPage extends HTMLElement {
       if (this._fieldErr?.field?.startsWith(`area_rules.${area}.`)) this._fieldErr = null;
     }
     this._render();
-  }
-
-  _hxInput(el, e) {
-    const [which, f] = el.dataset.hx.split(":");
-    const v = this._xv(which);
-    if (f === "compare") { v.compare = el.checked; this._render(); return; }
-    if (e.type !== "change" || (f !== "from" && f !== "to")) return;
-    v[f] = el.value;
-    for (const key of this._chartKeys(which)) this._ck.reset(key);
-    this._render();
-  }
-
-  /** The comparison periods, named with their days when the range is whole days. */
-  _cmpOptions(which) {
-    const v = this._xv(which);
-    const words = { "6h": ["Previous 6 h", "Same 6 h last year"], "24h": ["Previous 24 h", "Same day last year"], "3d": ["Previous 3 days", "Same days last year"],
-      "7d": ["Previous 7 days", "Same week last year"], "30d": ["Previous 30 days", "Same 30 days last year"] }[v.span] || ["The days before", "Same days last year"];
-    const days = this._rangeDays(v);
-    if (!days) return [["previous", words[0]], ["last_year", words[1]]];
-    const n = daysIn(days.start, days.end);
-    const year = (a, b) => { const r = fmtRange(a, b); return a.slice(0, 4) !== this._today().slice(0, 4) && !r.includes(a.slice(0, 4)) ? `${r} ${a.slice(0, 4)}` : r; };
-    return [["previous", `${words[0]} · ${year(addDays(days.start, -n), addDays(days.end, -n))}`],
-      ["last_year", `${words[1]} · ${year(addDays(days.start, -364), addDays(days.end, -364))}`]];
-  }
-
-  _cmpLabel(which) {
-    const v = this._xv(which);
-    return this._cmpOptions(which).find(([k]) => k === v.cmp)?.[1] || "";
-  }
-
-  _cmpPick(which) {
-    const v = this._xv(which);
-    return `<span class="cmpw"><label class="check"><input type="checkbox" data-hx="${which}:compare"${v.compare ? " checked" : ""}>Compare with</label>${
-      this._dd(`${which}-cmp`, this._cmpOptions(which), v.cmp, { aria: "Comparison period", right: true, disabled: !v.compare })}</span>`;
-  }
-
-  _cdates(which, v) {
-    const t = this._today();
-    return `<div class="cdates"><span class="small">From</span><input class="inp" type="date" data-hx="${which}:from" value="${esc(v.from)}" max="${t}" aria-label="From date"><span class="small">to</span><input class="inp" type="date" data-hx="${which}:to" value="${esc(v.to)}" max="${t}" aria-label="To date"></div>`;
-  }
-
-  _rangeSeg(act, current, list) {
-    return `<div class="seg" role="group" aria-label="Range">${list.map(([k, label]) =>
-      `<button type="button" class="${current === k ? "on" : ""}" aria-pressed="${current === k}" data-act="${act}" data-v="${k}">${label}</button>`).join("")}</div>`;
   }
 
   /** A custom dropdown, as Room Thermostat's. Options are [value, label]. */
@@ -2376,7 +2820,6 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _input(e) {
     const el = e.target;
-    if (el.dataset.hx) { this._hxInput(el, e); return; }
     if (el.dataset.pkSearch) { this._s.pkq = el.value; this._render(); return; }
     if (el.dataset.ac) {
       if (e.type === "input") { this._s.acOpen = el.dataset.ac; this._s.acq = el.value; this._s.acHi = 0; this._render(); }
@@ -3048,9 +3491,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   // ---- History: one range and comparison for every chart, each chart the Chart kit's ----------------
 
   _hxToolbar() {
-    const v = this._xv("hx");
-    const seg = this._rangeSeg("hx-span", v.span, [["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"], ["custom", "Custom"]]);
-    return `<div class="toolbar hxbar">${seg}${v.span === "custom" ? this._cdates("hx", v) : ""}<span class="spacer"></span>${this._cmpPick("hx")}</div>`;
+    return `<div class="toolbar hxbar">${this._pk.bar("hx", this._pkCfg("hx"))}</div>`;
   }
 
   /** When each loop was open: one lane per loop, grouped by room; the earlier period as a faint strip under it. */
@@ -3207,20 +3648,22 @@ class UnderfloorHeatingPage extends HTMLElement {
   }
 
   _historyTab() {
-    const v = this._xv("hx");
+    const sel = this._sel("hx");
     const toolbar = this._hxToolbar();
     const msgs = this._hxMsgs();
-    if (!msgs) return `<main>${toolbar}<div class="band"><div class="empty">Pick a first day on or before the last day.</div></div></main>`;
-    const roll = this._rolls(v);
+    const roll = this._rolls(sel);
     const ha = this._need("hist", msgs.hist, roll);
     const ca = this._need("chart", msgs.chart, roll);
     if (!ha) return `<main>${toolbar}<div class="empty">Loading history…</div></main>`;
     if (ha.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(ha.error)}</div></div></main>`;
     const h = ha.data;
+    // The first day kept: the calendar and ‹ stop there.
+    if (h.first_day && h.first_day !== this._hxFirst) { this._hxFirst = h.first_day; requestAnimationFrame(() => this._render()); }
     const cfg = this._settings;
-    const k = h.kpis, b = v.compare ? h.base_kpis : null;
-    const label = v.compare && h.base_range ? this._cmpLabel("hx") : "";
-    const period = h.span === "24h" ? "last 24 h" : fmtRange(h.range[0], h.range[1]);
+    const on = sel.cmp.kind !== "none";
+    const k = h.kpis, b = on ? h.base_kpis : null;
+    const label = on && h.base_range ? sel.cmp.label : "";
+    const period = sel.rolling ? "last 24 h" : sel.label;
     const est = (what) => (label ? `<span class="est">${what}: ${esc(label)}</span>` : "");
     const sections = [];
     if (cfg) sections.push(`<section><div class="sl">When each loop was open · ${esc(period)}${est("thin strip")}</div><div class="band">${this._tlChart(h, label)}</div></section>`);

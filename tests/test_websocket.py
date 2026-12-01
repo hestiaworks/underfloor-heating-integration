@@ -183,7 +183,7 @@ async def test_link_calls_other_module(hass, ufh, hass_ws_client):
     hass.services.async_register("ebus_boiler", "link", other, supports_response=SupportsResponse.ONLY)
     client = await hass_ws_client(hass)
     await ask(client, 1, "link", domain="ebus_boiler")
-    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.5.2"}]
+    assert calls == [{"domain": "underfloor_heating", "entry_id": ufh.entry_id, "version": "0.5.3"}]
     assert rt(hass, ufh).store.links["ebus_boiler"].entry_id == "boiler-entry"
 
 
@@ -421,3 +421,62 @@ async def test_history_24h_compare_uses_the_days_the_earlier_24_hours_touch(hass
     assert r["start_t"] - r["base_start_t"] == pytest.approx(86400)
     r = await ask(client, 2, "history", span="24h", compare="last_year")
     assert r["base_range"][1] == (today - timedelta(days=364)).isoformat()
+
+
+# ---- 0.5.3: one period picker everywhere — windows in seconds and a custom comparison on every chart --
+
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")
+async def test_history_and_charts_take_a_window_in_seconds(hass, ufh, hass_ws_client, freezer):
+    """‹ on Last 24 h or Last 6 h: the hours before, asked as moments."""
+    today = dt_util.now().date()
+    now = dt_util.now().timestamp()
+    client = await hass_ws_client(hass)
+    a, b = now - 30 * 3600, now - 24 * 3600
+    r = await ask(client, 1, "history", start=a, end=b, compare="previous")
+    assert (r["start_t"], r["end_t"]) == (a, b)
+    assert r["range"] == [dt_util.as_local(dt_util.utc_from_timestamp(a)).date().isoformat(),
+                          dt_util.as_local(dt_util.utc_from_timestamp(b)).date().isoformat()]
+    assert r["start_t"] - r["base_start_t"] == pytest.approx(6 * 3600)
+    r = await ask(client, 2, "chart", start=a, end=b, compare="previous")
+    assert (r["start"], r["end"]) == (a, b) and r["step"] == 1
+    assert r["start"] - r["compare"]["start"] == pytest.approx(6 * 3600)
+    r = await ask(client, 3, "ask/chart", start=a, end=b, compare="last_year")
+    assert (r["start"], r["end"]) == (a, b)
+    assert r["start"] - r["compare"]["start"] == pytest.approx(364 * 86400)
+    # Both moments or both days; a window that ends before it starts is refused.
+    await fails(client, 4, "chart", start=a, end=today.isoformat())
+    await fails(client, 5, "ask/chart", start=b, end=a)
+    await fails(client, 6, "history", start=now + 3600, end=now + 7200)
+
+
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")
+async def test_charts_compare_with_a_custom_range(hass, ufh, hass_ws_client, freezer):
+    today = dt_util.now().date()
+    client = await hass_ws_client(hass)
+    s = (today - timedelta(days=2)).isoformat()
+    cs, ce = (today - timedelta(days=20)).isoformat(), (today - timedelta(days=15)).isoformat()
+    # Whole days: from the first day picked, as long as this period (as History's custom).
+    for n, kind in enumerate(("chart", "ask/chart"), 1):
+        r = await ask(client, n, kind, start=s, end=today.isoformat(), compare="custom", compare_start=cs, compare_end=ce)
+        c = r["compare"]
+        assert c["kind"] == "custom" and c["start"] == dt_util.start_of_local_day(today - timedelta(days=20)).timestamp()
+        assert c["end"] - c["start"] == pytest.approx(r["end"] - r["start"])
+    await fails(client, 3, "chart", start=s, end=today.isoformat(), compare="custom")
+
+
+@pytest.mark.freeze_time("2026-11-18 18:00:00+00:00")
+async def test_hours_compare_with_the_same_hours_on_a_day_picked(hass, ufh, hass_ws_client, freezer):
+    today = dt_util.now().date()
+    picked = (today - timedelta(days=5)).isoformat()
+    client = await hass_ws_client(hass)
+    r = await ask(client, 1, "ask/chart", hours=6, compare="custom", compare_start=picked, compare_end=picked)
+    assert r["compare"]["kind"] == "custom" and r["start"] - r["compare"]["start"] == pytest.approx(5 * 86400)
+    r = await ask(client, 2, "chart", span="24h", compare="custom", compare_start=picked, compare_end=picked)
+    assert r["start"] - r["compare"]["start"] == pytest.approx(5 * 86400)
+    r = await ask(client, 3, "history", span="24h", compare="custom", compare_start=picked, compare_end=picked)
+    assert r["start_t"] - r["base_start_t"] == pytest.approx(5 * 86400)
+    assert r["base_end_t"] - r["base_start_t"] == pytest.approx(r["end_t"] - r["start_t"])
+    assert r["base_range"] == [(today - timedelta(days=6)).isoformat(), picked]
+    # The day these hours end on is not an earlier one.
+    await fails(client, 4, "ask/chart", hours=6, compare="custom", compare_start=today.isoformat(), compare_end=today.isoformat())
+    await fails(client, 5, "chart", span="24h", compare="custom")

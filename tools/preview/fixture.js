@@ -39,11 +39,16 @@
   const midnightOf = (isoDay) => new Date(`${isoDay}T00:00`).getTime() / 1000;
   const window_ = (msg) => {
     if (msg.span === "24h") { const end = Math.floor(now / 60) * 60; return { first: isoAt(end - 86400), last: iso(0), start: end - 86400, end, rolling: true }; }
+    // Two moments: a window of hours, compared as the rolling 24 h are.
+    if (typeof msg.start === "number") { const end = Math.min(msg.end, now); return { first: isoAt(msg.start), last: isoAt(end - 1), start: msg.start, end, rolling: true }; }
     const n = { "7d": 7, "30d": 30 }[msg.span];
     const first = n ? iso(n - 1) : msg.start, last = n ? iso(0) : msg.end;
     return { first, last, start: midnightOf(first), end: Math.min(midnightOf(last) + 86400, now), rolling: false };
   };
-  const shiftOf = (w, kind) => (kind === "last_year" ? 364 * 86400 : w.rolling ? w.end - w.start : Math.round((midnightOf(w.last) + 86400 - midnightOf(w.first)) / 86400) * 86400);
+  // custom: whole days from the first day picked, or the same hours ending on the day picked.
+  const customShift = (w, msg) => (w.rolling ? Math.round((midnightOf(isoAt(w.end - 1)) - midnightOf(msg.compare_end)) / 86400) * 86400
+    : midnightOf(w.first) - midnightOf(msg.compare_start));
+  const shiftOf = (w, kind, msg = {}) => (kind === "custom" ? customShift(w, msg) : kind === "last_year" ? 364 * 86400 : w.rolling ? w.end - w.start : Math.round((midnightOf(w.last) + 86400 - midnightOf(w.first)) / 86400) * 86400);
   const dayStats = (t, warm) => { const i = Math.floor(t / 86400); return { date: isoAt(t), open_min: { 1: 600 + (i % 7) * 20, 2: 120, 5: 700, 6: 1300 }, pump_min: 700 - (warm ? 0 : 90), kwh: (warm ? 14 : 11) + (i % 3) * 3 }; };
   const daysOf = (first, last, warm) => { const out = []; for (let t = midnightOf(first) + 43200; isoAt(t) <= last; t += 86400) out.push(dayStats(t, warm)); return out; };
   const spansOf = (t0, t1, late) => Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => {
@@ -57,7 +62,7 @@
   const history = (msg) => {
     const w = window_(msg);
     const kind = msg.compare && msg.compare !== "none" ? msg.compare : null;
-    const sh = kind ? shiftOf(w, kind) : 0;
+    const sh = kind ? shiftOf(w, kind, msg) : 0;
     const bFirst = kind ? isoAt(midnightOf(w.first) + 43200 - sh) : null, bLast = kind ? isoAt(midnightOf(w.last) + 43200 - sh) : null;
     const days = daysOf(w.first, w.last, true), baseDays = kind ? daysOf(bFirst, bLast, false) : [];
     const avg = (xs, f) => xs.length ? Math.round((xs.reduce((a, d) => a + f(d), 0) / xs.length) * 100) / 100 : null;
@@ -81,7 +86,7 @@
   const chart = (msg) => {
     const w = window_(msg);
     const step = stepOf((w.end - w.start) / 60);
-    const sh = msg.compare ? shiftOf(w, msg.compare) : 0;
+    const sh = msg.compare ? shiftOf(w, msg.compare, msg) : 0;
     return { start: w.start, end: w.end, step, points: mani(w.start, w.end, step, 0),
       compare: msg.compare ? { kind: msg.compare, start: w.start - sh, end: w.end - sh, step, points: mani(w.start - sh, w.end - sh, step, 1.5) } : null };
   };
@@ -99,8 +104,8 @@
   };
   const askChart = (msg) => {
     let start, end, sh;
-    if (msg.hours) { end = Math.floor(now / 60) * 60; start = end - msg.hours * 3600; sh = msg.compare === "last_year" ? 364 * 86400 : msg.hours * 3600; }
-    else { const w = window_(msg); start = w.start; end = w.end; sh = shiftOf(w, msg.compare || "previous"); }
+    if (msg.hours) { end = Math.floor(now / 60) * 60; start = end - msg.hours * 3600; sh = msg.compare === "custom" ? customShift({ rolling: true, end }, msg) : msg.compare === "last_year" ? 364 * 86400 : msg.hours * 3600; }
+    else { const w = window_(msg); start = w.start; end = w.end; sh = shiftOf(w, msg.compare || "previous", msg); }
     const step = stepOf((end - start) / 60);
     return { start, end, step, points: askPts(start, end, step, false),
       compare: msg.compare ? { kind: msg.compare, start: start - sh, end: end - sh, step, points: askPts(start - sh, end - sh, step, true) } : null };
