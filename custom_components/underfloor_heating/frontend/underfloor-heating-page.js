@@ -663,6 +663,11 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .dec-l{font:600 13px/1.3 Barlow;min-width:190px}
 .dec .ferr{flex-basis:100%}
 .dec .dd-menu{max-height:280px;overflow:auto}
+.rs-cur{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rs-cur small{font:400 11px/1.3 'Roboto Mono',monospace;color:var(--muted);overflow-wrap:anywhere}
+.rs-panel{flex-basis:100%}
+.rs-panel .picker{border:1px solid var(--line)}
+.pk-note{font-family:Barlow,sans-serif;color:var(--pending)}
 .seg.sm button{height:30px;padding:0 10px;font-size:12px}
 .dd-btn.mono{font-family:'Roboto Mono',monospace;font-size:13px}
 .exrow{display:grid;grid-template-columns:200px minmax(0,1fr) auto;gap:16px;align-items:center;padding:12px 16px}
@@ -3187,7 +3192,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     return false;
   }
 
-  _picker(key, field, current, kind, { clearable = false } = {}) {
+  _picker(key, field, current, kind, { clearable = false, first = [], tag = null } = {}) {
     const open = this._s.pk === key;
     const buttons = `<button class="btn sm quiet" data-act="pk-open" data-v="${esc(key)}" aria-expanded="${open}">${current ? "Change" : "Choose"}</button>${
       clearable && current ? `<button class="btn sm quiet" data-act="pk-clear" data-v="${esc(field)}" aria-label="Clear" title="Clear">✕</button>` : ""}`;
@@ -3196,9 +3201,10 @@ class UnderfloorHeatingPage extends HTMLElement {
     const states = Object.values(this._hass?.states || {}).filter((st) => this._fits(st, kind))
       .map((st) => ({ id: st.entity_id, name: st.attributes?.friendly_name || st.entity_id }))
       .filter((o) => !q || (o.name + " " + o.id).toLowerCase().includes(q))
-      .sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60);
+      .map((o) => ({ ...o, rank: first.includes(o.id) ? 0 : 1, note: tag ? tag(o.id) : "" }))
+      .sort((a, b) => a.rank - b.rank || (!!a.note - !!b.note) || a.name.localeCompare(b.name)).slice(0, 60);
     const panel = `<div class="picker"><input class="inp" type="search" data-pk-search="1" value="${esc(this._s.pkq || "")}" placeholder="Search entities…" autocomplete="off" aria-label="Search entities">
-      <div class="pk-results">${states.length ? states.map((o) => `<button class="${o.id === current ? "on" : ""}" data-act="pk-pick" data-v="${esc(field)}|${esc(o.id)}"><b>${esc(o.name)}</b><small>${esc(o.id)}</small></button>`).join("")
+      <div class="pk-results">${states.length ? states.map((o) => `<button class="${o.id === current ? "on" : ""}" data-act="pk-pick" data-v="${esc(field)}|${esc(o.id)}"><b>${esc(o.name)}</b><small>${esc(o.id)}${o.note ? ` · <span class="pk-note">${esc(o.note)}</span>` : ""}</small></button>`).join("")
         : `<div class="small" style="padding:10px 12px">Nothing of that kind${q ? " matches" : " in this house"}.</div>`}</div></div>`;
     return { buttons, panel };
   }
@@ -3565,12 +3571,14 @@ class UnderfloorHeatingPage extends HTMLElement {
     if (r.mode === "sensor") {
       field = `area_rules.${a}.sensor`;
       const mine = this._areaById(a)?.sensors || [];
-      const others = Object.values(this._hass?.states || {}).filter((st) => this._fits(st, "temp") && !mine.includes(st.entity_id))
-        .map((st) => st.entity_id).sort();
-      const opts = [...mine, ...others, ...(r.sensor && !mine.includes(r.sensor) && !others.includes(r.sensor) ? [r.sensor] : [])].map((id) => [id, id]);
-      dd = this._dd(`rs:${a}`, opts, r.sensor || null, { aria: `Sensor for ${name}`, mono: true, field,
-        placeholder: mine.length ? "Choose a sensor" : `No sensor in ${name} · choose one` })
-        + this._num(`area_rules.${a}.target`, r.target ?? 21, { step: 0.5, min: 10, max: 30, unit: "°C target", aria: `${name} target` });
+      const p = this._picker(`rs:${a}`, field, r.sensor || null, "temp", { first: mine, tag: (id) => this._ownTemp(id) ? "the device’s own temperature, not the room" : "" });
+      const st = r.sensor ? this._hass?.states?.[r.sensor] : null;
+      const cur = r.sensor
+        ? `<span class="rs-cur"><b>${esc(st?.attributes?.friendly_name || r.sensor)}</b><small>${esc(r.sensor)}${st ? ` · ${esc(st.state)}${esc(st.attributes?.unit_of_measurement || "")}` : ""}${this._ownTemp(r.sensor) ? ' · <span class="pk-note">the device’s own temperature, not the room</span>' : ""}</small></span>`
+        : `<span class="rs-cur small">${mine.length ? "No sensor chosen" : `No sensor in ${esc(name)} · choose one`}</span>`;
+      dd = `${cur}${p.buttons}`
+        + this._num(`area_rules.${a}.target`, r.target ?? 21, { step: 0.5, min: 10, max: 30, unit: "°C target", aria: `${name} target` })
+        + (p.panel ? `<div class="rs-panel">${p.panel}</div>` : "");
     } else if (r.mode === "follow") {
       field = `area_rules.${a}.follow_area`;
       const opts = this._areaList().filter((x) => x.id !== a).map((x) => [x.id, x.name]);
@@ -3581,6 +3589,11 @@ class UnderfloorHeatingPage extends HTMLElement {
       + (room ? `<span class="small">Used once ${esc(name)} is no longer in a Room Thermostat room. If Room Thermostat itself stops, the loop behaves as today: with no news for 10 min it counts as no demand and closes.</span>` : "");
     const label = room ? `If ${esc(name)} leaves Room Thermostat:` : `How is ${esc(name)} decided?`;
     return `<div class="dec${room ? " fallback" : ""}"><span class="dec-l">${label}</span>${seg}${dd}${note}${ferrHtml(this._fieldErrFor(field))}</div>`;
+  }
+
+  /** A switch's or plug's temperature of its own electronics: Home Assistant marks those diagnostic. */
+  _ownTemp(id) {
+    return this._hass?.entities?.[id]?.entity_category === "diagnostic";
   }
 
   _ruleMode(a, mode) {
