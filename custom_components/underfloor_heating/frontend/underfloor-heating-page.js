@@ -659,13 +659,20 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .fieldblock{display:flex;flex-direction:column;gap:8px;padding:16px 20px}
 .fieldblock .fl{font:600 12px/1 Barlow;color:var(--muted)}
 .fieldblock .hint{font:400 12px/1.5 Barlow;color:var(--muted)}
-.dec{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 20px}
-.dec-l{font:600 13px/1.3 Barlow;min-width:190px}
+.dec{display:grid;grid-template-columns:220px minmax(0,1fr);align-items:start;gap:8px 16px;padding:14px 20px}
+.dec-l{font:600 13px/1.3 Barlow;padding-top:9px}
+.dec-body{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0}
+.dec-line{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:12px;width:100%}
+.dec-k{font:600 12px/1.3 Barlow;color:var(--muted)}
+.dec-v{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
+.dec-v.dec-pick{display:grid;grid-template-columns:minmax(0,480px) auto;justify-content:start}
+.dec-btns{display:flex;gap:4px}
+.dec-note{display:flex;flex-direction:column;gap:4px}
 .dec .ferr{flex-basis:100%}
 .dec .dd-menu{max-height:280px;overflow:auto}
 .rs-cur{display:flex;flex-direction:column;gap:2px;min-width:0}
 .rs-cur small{font:400 11px/1.3 'Roboto Mono',monospace;color:var(--muted);overflow-wrap:anywhere}
-.rs-panel{flex-basis:100%}
+.rs-panel{width:100%}
 .rs-panel .picker{border:1px solid var(--line)}
 .pk-note{font-family:Barlow,sans-serif;color:var(--pending)}
 .seg.sm button{height:30px;padding:0 10px;font-size:12px}
@@ -678,7 +685,7 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .lnk{background:none;border:0;padding:0;color:var(--accent-ink);font:600 13px/1.4 Barlow;cursor:pointer;text-decoration:underline}
 .lnk.quiet{color:var(--muted);font:400 12px/1.5 Barlow;text-decoration:underline}
 .btn.dangerq{background:transparent;border-color:var(--line);color:var(--danger)}
-@container page (max-width:760px){.fieldblock,.dec{padding-left:16px;padding-right:16px}.dec-l{min-width:0;flex-basis:100%}.dec .seg{display:flex;width:100%}.dec .seg button{flex:1;padding:4px 6px;height:auto;min-height:36px;white-space:normal;line-height:1.2}.dec .dd,.dec .dd-btn{max-width:100%}.dec .dd-btn{overflow:hidden;text-overflow:ellipsis}.exrow{grid-template-columns:minmax(0,1fr) auto;row-gap:8px}.exrow .ac{grid-column:1 / -1;grid-row:2}.ac-menu{max-height:240px}}
+@container page (max-width:760px){.fieldblock,.dec{padding-left:16px;padding-right:16px}.dec{grid-template-columns:minmax(0,1fr)}.dec-l{padding-top:0}.dec-line{grid-template-columns:minmax(0,1fr);gap:6px}.dec-v.dec-pick{grid-template-columns:minmax(0,1fr) auto}.dec-body .seg{align-self:stretch}.dec .seg{display:flex;width:100%}.dec .seg button{flex:1;padding:4px 6px;height:auto;min-height:36px;white-space:normal;line-height:1.2}.dec .dd,.dec .dd-btn{max-width:100%}.dec .dd-btn{overflow:hidden;text-overflow:ellipsis}.exrow{grid-template-columns:minmax(0,1fr) auto;row-gap:8px}.exrow .ac{grid-column:1 / -1;grid-row:2}.ac-menu{max-height:240px}}
 @container page (max-width:760px){.lshead{display:none}.lsrow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}.lsrow > :nth-child(3),.lsrow > :nth-child(4),.lsrow > :nth-child(5){grid-column:2 / -1}.lsrow > :nth-child(6){grid-column:3;grid-row:1}.leditfoot,.picker{padding-left:16px;padding-right:16px}.fsensor{align-items:flex-start}}
 .progress > div{height:100%;background:var(--accent)}
 .wrap .footer .spacer{flex:1}
@@ -3576,19 +3583,19 @@ class UnderfloorHeatingPage extends HTMLElement {
       const cur = r.sensor
         ? `<span class="rs-cur"><b>${esc(st?.attributes?.friendly_name || r.sensor)}</b><small>${esc(r.sensor)}${st ? ` · ${esc(st.state)}${esc(st.attributes?.unit_of_measurement || "")}` : ""}${this._ownTemp(r.sensor) ? ' · <span class="pk-note">the device’s own temperature, not the room</span>' : ""}</small></span>`
         : `<span class="rs-cur small">${mine.length ? "No sensor chosen" : `No sensor in ${esc(name)} · choose one`}</span>`;
-      dd = `${cur}${p.buttons}`
-        + this._num(`area_rules.${a}.target`, r.target ?? 21, { step: 0.5, min: 10, max: 30, unit: "°C target", aria: `${name} target` })
-        + (p.panel ? `<div class="rs-panel">${p.panel}</div>` : "");
+      dd = `<div class="dec-line"><span class="dec-k">Sensor</span><div class="dec-v dec-pick">${cur}<span class="dec-btns">${p.buttons}</span></div></div>`
+        + (p.panel ? `<div class="rs-panel">${p.panel}</div>` : "")
+        + `<div class="dec-line"><span class="dec-k">Target</span><div class="dec-v">${this._num(`area_rules.${a}.target`, r.target ?? 21, { step: 0.5, min: 10, max: 30, unit: "°C", aria: `${name} target` })}<span class="small">The loop opens when ${esc(name)} is below it.</span></div></div>`;
     } else if (r.mode === "follow") {
       field = `area_rules.${a}.follow_area`;
       const opts = this._areaList().filter((x) => x.id !== a).map((x) => [x.id, x.name]);
-      dd = this._dd(`rf:${a}`, opts, r.follow_area || null, { aria: "Area to follow", placeholder: "Choose an area", field });
+      dd = `<div class="dec-line"><span class="dec-k">Follows</span><div class="dec-v">${this._dd(`rf:${a}`, opts, r.follow_area || null, { aria: "Area to follow", placeholder: "Choose an area", field })}</div></div>`;
     }
     const note = (!r.mode ? `<span class="small">${room ? "Nothing then: the loop stays as you set it." : "Not decided yet: the loop stays as you set it."}</span>`
-      : r.mode === "sensor" ? `<span class="small">The loop opens when this area is below its target.</span>` : "")
+      : "")
       + (room ? `<span class="small">Used once ${esc(name)} is no longer in a Room Thermostat room. If Room Thermostat itself stops, the loop behaves as today: with no news for 10 min it counts as no demand and closes.</span>` : "");
     const label = room ? `If ${esc(name)} leaves Room Thermostat:` : `How is ${esc(name)} decided?`;
-    return `<div class="dec${room ? " fallback" : ""}"><span class="dec-l">${label}</span>${seg}${dd}${note}${ferrHtml(this._fieldErrFor(field))}</div>`;
+    return `<div class="dec${room ? " fallback" : ""}"><span class="dec-l">${label}</span><div class="dec-body">${seg}${dd}${note ? `<div class="dec-note">${note}</div>` : ""}${ferrHtml(this._fieldErrFor(field))}</div></div>`;
   }
 
   /** A switch's or plug's temperature of its own electronics: Home Assistant marks those diagnostic. */
