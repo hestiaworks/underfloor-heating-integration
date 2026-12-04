@@ -115,7 +115,7 @@ async def test_floor_minimum_requested_while_open(hass, house, ufh, freezer):
     await runtime.coordinator.evaluate("test")
     kind, data = calls[-1]
     assert kind == "request"
-    assert (data["source"], data["kind"], data["flow"], data["label"]) == ("underfloor_heating.floor_minimum", "fixed", 42, "Floor loops")
+    assert (data["source"], data["kind"], data["flow"], data["label"]) == ("underfloor_heating.floor_minimum", "fixed", 46, "Floor loops")
     n = len(calls)
     await advance(hass, freezer, 1)
     assert len(calls) == n + 1 and calls[-1][0] == "request"
@@ -219,113 +219,16 @@ async def test_window_sensor_pauses_a_room_loop(hass, house, freezer):
     assert house.relay(6) == "on"  # paused 15 min after the window opened
 
 
-async def test_floor_asks_the_worked_out_temperature_and_resends_when_it_changes(hass, house, ufh, freezer):
-    runtime = rt(hass, ufh)
-    calls = boiler(hass, runtime)
-    runtime.store.ask = {"decision": {"flow": 44, "state": "worked_out", "chosen": 44, "best": 36.6}}
-    await runtime.coordinator.evaluate("test")
-    assert calls[-1][1]["flow"] == 44
-    runtime.store.ask["decision"]["flow"] = 45
-    n = len(calls)
-    await runtime.coordinator.evaluate("worked out again")  # sooner than the 60 s renewal
-    assert len(calls) == n + 1 and calls[-1][1]["flow"] == 45
-
-
 async def test_fixed_mode_asks_the_fixed_value(hass, house, ufh):
     runtime = rt(hass, ufh)
     calls = boiler(hass, runtime)
     s = runtime.store.config.settings
-    runtime.store.ask = {"decision": {"flow": 44, "state": "worked_out", "chosen": 44, "best": 36.6}}
     runtime.store.config = replace(runtime.store.config, settings=replace(s, ask_mode="fixed", ask_fixed=47))
     await runtime.coordinator.evaluate("test")
     assert calls[-1][1]["flow"] == 47
     runtime.store.config = replace(runtime.store.config, settings=replace(s, ask_mode="fixed", ask_fixed=None))
     await runtime.coordinator.evaluate("test")
     assert calls[-1][1]["flow"] == 42  # mixing 38 + margin 4
-
-
-async def test_check_steps_through_its_plan_while_a_loop_is_open(hass, house, ufh, freezer):
-    runtime = rt(hass, ufh)
-    calls = boiler(hass, runtime)
-    c = runtime.coordinator
-    await c.start_check()
-    assert c.ask_check["plan"] == [39, 40, 42, 44, 46]
-    assert calls[-1][1]["flow"] == 39
-    await advance(hass, freezer, 36)  # 5 min settling, then 30 min of floor water
-    assert calls[-1][1]["flow"] == 40
-    for loop in (1, 5, 6):  # every loop closed: the check waits
-        await c.set_loop(loop, "closed")
-    await advance(hass, freezer, 45)
-    assert c.ask_check["i"] == 1
-    for loop in (1, 5, 6):
-        await c.set_loop(loop, "open")
-    await advance(hass, freezer, 150)
-    assert c.ask_check is None  # done: worked out again
-    assert runtime.store.ask["computed_at"] is not None
-
-
-async def test_check_step_counts_only_settled_time(hass, house, ufh, freezer):
-    """5 min settling after the asked value changes, like the working-out: 30 min usable needs 35."""
-    runtime = rt(hass, ufh)
-    boiler(hass, runtime)
-    c = runtime.coordinator
-    await c.start_check()
-    await advance(hass, freezer, 33)
-    assert c.ask_check["i"] == 0
-    await advance(hass, freezer, 4)
-    assert c.ask_check["i"] == 1
-
-
-async def test_check_step_settles_again_when_a_loop_opens(hass, house, ufh, freezer):
-    runtime = rt(hass, ufh)
-    boiler(hass, runtime)
-    c = runtime.coordinator
-    await c.start_check()
-    await advance(hass, freezer, 20)  # 15 min counted
-    for loop in (1, 5, 6):
-        await c.set_loop(loop, "closed")
-    await advance(hass, freezer, 10)
-    for loop in (1, 5, 6):
-        await c.set_loop(loop, "open")
-    await advance(hass, freezer, 21)  # 3 min opening, 5 min settling, then 13 more: 28
-    assert c.ask_check["i"] == 0
-    await advance(hass, freezer, 4)
-    assert c.ask_check["i"] == 1
-
-
-async def test_check_step_waits_for_the_pump(hass, house, ufh, freezer):
-    runtime = rt(hass, ufh)
-    boiler(hass, runtime)
-    c = runtime.coordinator
-    hass.states.async_set("switch.manifold_pump_plug", "unavailable")
-    runtime.store.config = replace(runtime.store.config, settings=replace(
-        runtime.store.config.settings, pump_plug="switch.manifold_pump_plug"))
-    await c.start_check()
-    await advance(hass, freezer, 45)
-    assert c.ask_check["i"] == 0  # the plug says nothing: the pump may be off
-    hass.states.async_set("switch.manifold_pump_plug", "on")
-    await advance(hass, freezer, 32)
-    assert c.ask_check["i"] == 1
-
-
-async def test_check_step_ignores_time_out_of_season(hass, house, ufh, freezer):
-    runtime = rt(hass, ufh)
-    boiler(hass, runtime)
-    c = runtime.coordinator
-    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, season=False))
-    await c.start_check()
-    await advance(hass, freezer, 45)
-    assert c.ask_check["i"] == 0  # nothing asked of the boiler: nothing learned
-
-
-async def test_check_step_ignores_the_summer_exercise(hass, house, ufh, freezer):
-    runtime = rt(hass, ufh)
-    boiler(hass, runtime)
-    c = runtime.coordinator
-    await c.start_check()
-    await c.run_exercise()
-    await advance(hass, freezer, 45)
-    assert c.ask_check["i"] == 0
 
 
 async def test_asked_temperature_read_from_the_linked_boiler(hass, house, ufh):
@@ -351,35 +254,6 @@ async def test_asked_temperature_from_the_only_boiler_when_unlinked(hass, house,
     assert c._ask_ids()["asked"] == only
 
 
-async def test_stopping_a_check_goes_back_to_the_worked_out_value(hass, house, ufh):
-    runtime = rt(hass, ufh)
-    calls = boiler(hass, runtime)
-    runtime.store.ask = {"decision": {"flow": 44, "state": "worked_out", "chosen": 44, "best": 36.6}}
-    await runtime.coordinator.start_check()
-    assert calls[-1][1]["flow"] == 40
-    await runtime.coordinator.stop_check()
-    assert calls[-1][1]["flow"] == 44
-
-
-async def test_worked_out_with_no_recorder_keeps_the_starting_point(hass, house, ufh):
-    runtime = rt(hass, ufh)
-    await runtime.coordinator.work_out_ask()
-    assert runtime.store.ask["decision"]["state"] == "collecting"
-    assert runtime.store.ask["decision"]["flow"] == 42
-    assert runtime.coordinator.asked_flow() == 42
-
-
-async def test_check_refused_in_fixed_mode_and_not_restarted(hass, house, ufh):
-    runtime = rt(hass, ufh)
-    c = runtime.coordinator
-    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, ask_mode="fixed"))
-    assert await c.start_check() is False and c.ask_check is None
-    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, ask_mode="auto"))
-    assert await c.start_check() is True
-    c.ask_check["i"] = 2
-    assert await c.start_check() is False and c.ask_check["i"] == 2
-
-
 async def test_no_work_after_unload(hass, house, ufh):
     runtime = rt(hass, ufh)
     calls = boiler(hass, runtime)
@@ -387,5 +261,49 @@ async def test_no_work_after_unload(hass, house, ufh):
     await hass.async_block_till_done()
     n = len(calls)
     await runtime.coordinator.evaluate("late")
-    await runtime.coordinator.work_out_ask()
     assert len(calls) == n
+
+
+async def test_adaptive_starts_then_steps_up_while_the_floor_water_is_short(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    calls = boiler(hass, runtime)
+    c = runtime.coordinator
+    await c.evaluate("test")
+    assert calls[-1][1]["flow"] == 46  # start: mixing 38 + 8
+    house.set_supply(33.0)  # wanted 35 (mixing 38 − 3): short
+    await hass.async_block_till_done()
+    await advance(hass, freezer, 26)
+    assert calls[-1][1]["flow"] == 48
+    steps = c.ad_info()["steps"]
+    assert [x["kind"] for x in steps] == ["start", "up"] and "33.0" in steps[-1]["why"]
+    assert any("48" in e.what for e in runtime.store.log)
+
+
+async def test_adaptive_forgets_when_every_loop_closes_and_on_a_mode_change(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    await c.evaluate("test")
+    assert c.ad_state().flow == 46
+    for loop in (1, 5, 6):
+        await c.set_loop(loop, "closed")
+    await hass.async_block_till_done()
+    assert c.ad_state().flow is None
+    await c.set_loop(1, "open")
+    await hass.async_block_till_done()
+    assert c.ad_state().flow == 46
+    runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, ask_mode="fixed"))
+    c.config_changed()
+    await hass.async_block_till_done()
+    assert c.ad_state().flow is None
+
+
+
+async def test_adaptive_starts_afresh_after_a_restart_and_drops_learned_data(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    runtime.store.ask = {"levels": [1], "decision": {"flow": 45}, "adaptive": {"flow": 44, "phase": "holding"}}
+    await c.async_start()
+    assert "levels" not in runtime.store.ask and "decision" not in runtime.store.ask
+    assert c.ad_state().flow == 46  # the first pass opened it again at the start

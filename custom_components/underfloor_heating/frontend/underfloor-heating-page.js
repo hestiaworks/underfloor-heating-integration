@@ -123,18 +123,32 @@ section{min-width:0}
 .mod svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .mod .ylab{font-size:10px}
 .mod .minlab{position:absolute;right:4px;top:0;transform:translateY(-110%);font:400 11px/1 Barlow;color:var(--muted);white-space:nowrap}
-.ladhead{display:grid;grid-template-columns:110px minmax(0,1fr) 150px;gap:12px;padding:14px 16px 0}
-.ladder{padding:10px 16px 16px;display:flex;flex-direction:column;gap:8px}
-.lad{display:grid;grid-template-columns:110px minmax(0,1fr) 150px;gap:12px;align-items:center;font:400 14px/1.3 Barlow;color:var(--ink)}
-.lad .k{color:var(--muted);font-variant-numeric:tabular-nums}
-.lad .track{height:22px;background:var(--raised);position:relative;min-width:0}
-.lad .fill{position:absolute;inset:0 auto 0 0;background:var(--c-return);opacity:.55}
-.lad.pick .fill{background:var(--ok);opacity:.8}
-.lad.thin .fill{opacity:.25}
-.lad.next .track{background:transparent;border:1px dashed var(--line)}
-.lad .v{position:absolute;left:8px;top:50%;transform:translateY(-50%);font:600 12px/1 Barlow;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
-.lad .why{font:400 13px/1.3 Barlow;color:var(--muted)}
-.lad.pick .why{color:var(--ok);font-weight:600}
+.aktop{display:grid;grid-template-columns:190px 210px minmax(0,1fr);gap:28px;align-items:start;padding:18px 20px}
+.akn{display:flex;flex-direction:column;gap:4px;min-width:0}
+.akn .big{font:700 34px/1.1 Barlow;font-variant-numeric:tabular-nums}
+.akn .big .unit{font:600 15px/1 Barlow;color:var(--muted);margin-left:3px}
+.akn .big.ok{color:var(--ok)}
+.akn .big.off{color:var(--pending)}
+.aktext{display:flex;flex-direction:column;gap:8px;min-width:0;padding-top:4px}
+.akbar{position:relative;height:12px;background:var(--raised)}
+.akbar .band{position:absolute;top:0;bottom:0;background:var(--ok);opacity:.3}
+.akbar .mark{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1px;background:var(--ok)}
+.akbar .mark.off{background:var(--pending)}
+.akscale{display:flex;justify-content:space-between;font:400 12px/1 Barlow;color:var(--muted)}
+.aknow{font:400 14px/1.5 Barlow}
+.aknow .status{margin-right:6px;vertical-align:1px}
+.mut{color:var(--muted)}
+.akhead{border-top:1px solid var(--line)}
+.akstep{display:grid;grid-template-columns:56px 130px minmax(0,1fr);gap:14px;align-items:baseline;padding:9px 20px;border-top:1px solid var(--line)}
+.akstep .t{font:500 13px/1.4 'Roboto Mono',monospace;color:var(--muted)}
+.akstep .v{font:700 14px/1.4 Barlow;font-variant-numeric:tabular-nums}
+.akstep .v.ok{color:var(--ok)}
+.akstep .v.up,.akstep .v.warn{color:var(--pending)}
+.akstep .why{font:400 13px/1.4 Barlow;color:var(--muted)}
+.akgroup{border-top:1px solid var(--line);min-height:36px;padding-top:14px}
+.akrules{margin:0;padding:4px 20px 16px 44px;display:flex;flex-direction:column;gap:8px;font:400 14px/1.5 Barlow}
+.akrules li::marker{color:var(--accent);font-weight:600}
+@container page (max-width:760px){.aktop{grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px}.aktext{grid-column:1 / -1}.akn .big{font-size:28px}.akstep{grid-template-columns:48px minmax(0,1fr);padding:9px 16px}.akstep .why{grid-column:2}.akrules{padding-left:36px;padding-right:16px}}
 .disc{width:100%;display:flex;align-items:center;gap:12px;min-height:48px;padding:10px 16px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--ink);font:600 14px/1.3 Barlow;text-align:left;cursor:pointer}
 .disc .chev{margin-left:auto;color:var(--muted);font:400 13px/1 Barlow}
 .disc:hover{background:var(--raised)}
@@ -495,7 +509,7 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .ord{display:inline-flex;gap:4px}
 .ord .btn{width:36px;padding:0;justify-content:center}
 .ord .btn.off{color:var(--disabled);cursor:default}
-@container page (max-width:760px){.lad,.ladhead{grid-template-columns:84px minmax(0,1fr) 72px;gap:8px}.lrow .act{grid-column:2 / -1;justify-content:flex-start}.drow{grid-template-columns:minmax(0,1fr) auto;row-gap:6px}.drow .status{justify-self:start;grid-column:1 / -1}.vrow{grid-template-columns:28px minmax(0,1fr);row-gap:8px}.vrow > :nth-child(n+3){grid-column:2 / -1}.vhead{display:none}.g4,.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.chart,.tl{padding:14px 16px 10px}.lhead{display:none}.lrow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px;padding:12px 16px}.lrow .share{margin-left:0;max-width:120px}.row .act{width:auto}.lrow .num,.lrow .rt{grid-column:2 / -1;text-align:left}.srow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}.srow .val{grid-column:2 / -1;grid-row:2;text-align:left}.srow .rolec{grid-column:3;grid-row:1}.row .lidx{width:28px}.tlrow{grid-template-columns:84px minmax(0,1fr) 40px}.tlax{margin:8px 40px 0 96px}}
+@container page (max-width:760px){.lrow .act{grid-column:2 / -1;justify-content:flex-start}.drow{grid-template-columns:minmax(0,1fr) auto;row-gap:6px}.drow .status{justify-self:start;grid-column:1 / -1}.vrow{grid-template-columns:28px minmax(0,1fr);row-gap:8px}.vrow > :nth-child(n+3){grid-column:2 / -1}.vhead{display:none}.g4,.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.chart,.tl{padding:14px 16px 10px}.lhead{display:none}.lrow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px;padding:12px 16px}.lrow .share{margin-left:0;max-width:120px}.row .act{width:auto}.lrow .num,.lrow .rt{grid-column:2 / -1;text-align:left}.srow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}.srow .val{grid-column:2 / -1;grid-row:2;text-align:left}.srow .rolec{grid-column:3;grid-row:1}.row .lidx{width:28px}.tlrow{grid-template-columns:84px minmax(0,1fr) 40px}.tlax{margin:8px 40px 0 96px}}
 .lmeta{display:none}
 .crumb{display:flex;align-items:center;gap:10px}
 .back{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;margin-left:-6px;border:1px solid var(--line);border-radius:2px;background:transparent;color:var(--ink);font:500 20px/1 Barlow,sans-serif;cursor:pointer;flex:none}.back:hover{border-color:var(--muted)}
@@ -659,19 +673,38 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .fieldblock{display:flex;flex-direction:column;gap:8px;padding:16px 20px}
 .fieldblock .fl{font:600 12px/1 Barlow;color:var(--muted)}
 .fieldblock .hint{font:400 12px/1.5 Barlow;color:var(--muted)}
-.dec{display:grid;grid-template-columns:220px minmax(0,1fr);align-items:start;gap:8px 16px;padding:14px 20px}
-.dec-l{font:600 13px/1.3 Barlow;padding-top:9px}
-.dec-body{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0}
-.dec-line{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:12px;width:100%}
-.dec-k{font:600 12px/1.3 Barlow;color:var(--muted)}
-.dec-v{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
-.dec-v.dec-pick{display:grid;grid-template-columns:minmax(0,480px) auto;justify-content:start}
-.dec-btns{display:flex;gap:4px}
-.dec-note{display:flex;flex-direction:column;gap:4px}
-.dec .ferr{flex-basis:100%}
-.dec .dd-menu{max-height:280px;overflow:auto}
-.rs-cur{display:flex;flex-direction:column;gap:2px;min-width:0}
-.rs-cur small{font:400 11px/1.3 'Roboto Mono',monospace;color:var(--muted);overflow-wrap:anywhere}
+.erow{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 16px;align-items:start;padding:14px 20px}
+.el{font:600 13px/1.3 Barlow;padding-top:10px}
+.ebody{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
+.ebody > .small{color:var(--muted)}
+.ewide{width:100%;max-width:480px}
+.ewide .inp{width:100%;max-width:none}
+.pkbox{width:100%;min-height:40px;padding:6px 34px 6px 10px;display:flex;align-items:center;border:1px solid var(--line);border-radius:2px;background:var(--canvas);color:var(--ink);text-align:left;cursor:pointer;position:relative;font:400 14px/1.3 Barlow}
+.pkbox::after{content:'▾';position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.pkbox:hover{border-color:var(--muted)}
+.pkbox.open,.pkbox:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.pkbox.warn{border-color:var(--pending)}
+.pkbox.empty .pkb-name{color:var(--muted)}
+.pkb-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pkb-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pkb-id{font:400 11px/1.3 'Roboto Mono',monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.arules{display:flex;flex-direction:column}
+.arhead{padding:16px 20px 4px;display:flex;flex-direction:column;gap:2px;font-weight:600}
+.arhead .small{font-weight:400}
+.argrid{display:grid;grid-template-columns:150px 210px minmax(0,1fr) 170px;gap:8px 16px;align-items:start;padding:12px 20px;border-top:1px solid var(--line)}
+.argrid.ahead{border-top:0;padding-top:10px;padding-bottom:6px;font:600 11px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.arname{font:600 14px/1.3 Barlow;padding-top:10px;display:flex;flex-direction:column;gap:2px}
+.arname small{font:400 12px/1.3 Barlow;color:var(--muted)}
+.argrid.fallback .arname{font-weight:500}
+.arcell{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0}
+.arcell > .small{padding-top:10px}
+.arcell .dd,.arcell .dd-btn{width:100%}
+.artarget{align-items:flex-start}
+.ark{display:none}
+.arwarn{color:var(--pending) !important;padding-top:0 !important}
+.arnotes{grid-column:2 / -1;display:flex;flex-direction:column;gap:4px}
+.arnotes .small{color:var(--muted)}
+@container page (max-width:760px){.erow{grid-template-columns:minmax(0,1fr);padding:12px 16px}.el{padding-top:0}.argrid.ahead{display:none}.argrid{grid-template-columns:minmax(0,1fr);padding:14px 16px}.arname{padding-top:0}.ark{display:block;font:600 10px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.ark:empty{display:none}.arcell > .small{padding-top:0}.arnotes{grid-column:1}.arhead{padding:14px 16px 4px}}
 .rs-panel{width:100%}
 .rs-panel .picker{border:1px solid var(--line)}
 .pk-note{font-family:Barlow,sans-serif;color:var(--pending)}
@@ -681,11 +714,10 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .exrow .ac{max-width:none}
 .exrow.warnrow{box-shadow:inset 3px 0 0 var(--pending)}
 .sugbar{box-shadow:inset 3px 0 0 var(--accent)}
-.dec.fallback .dec-l{font-weight:500;color:var(--muted)}
 .lnk{background:none;border:0;padding:0;color:var(--accent-ink);font:600 13px/1.4 Barlow;cursor:pointer;text-decoration:underline}
 .lnk.quiet{color:var(--muted);font:400 12px/1.5 Barlow;text-decoration:underline}
 .btn.dangerq{background:transparent;border-color:var(--line);color:var(--danger)}
-@container page (max-width:760px){.fieldblock,.dec{padding-left:16px;padding-right:16px}.dec{grid-template-columns:minmax(0,1fr)}.dec-l{padding-top:0}.dec-line{grid-template-columns:minmax(0,1fr);gap:6px}.dec-v.dec-pick{grid-template-columns:minmax(0,1fr) auto}.dec-body .seg{align-self:stretch}.dec .seg{display:flex;width:100%}.dec .seg button{flex:1;padding:4px 6px;height:auto;min-height:36px;white-space:normal;line-height:1.2}.dec .dd,.dec .dd-btn{max-width:100%}.dec .dd-btn{overflow:hidden;text-overflow:ellipsis}.exrow{grid-template-columns:minmax(0,1fr) auto;row-gap:8px}.exrow .ac{grid-column:1 / -1;grid-row:2}.ac-menu{max-height:240px}}
+@container page (max-width:760px){.fieldblock{padding-left:16px;padding-right:16px}.exrow{grid-template-columns:minmax(0,1fr) auto;row-gap:8px}.exrow .ac{grid-column:1 / -1;grid-row:2}.ac-menu{max-height:240px}}
 @container page (max-width:760px){.lshead{display:none}.lsrow{grid-template-columns:28px minmax(0,1fr) auto;row-gap:4px}.lsrow > :nth-child(3),.lsrow > :nth-child(4),.lsrow > :nth-child(5){grid-column:2 / -1}.lsrow > :nth-child(6){grid-column:3;grid-row:1}.leditfoot,.picker{padding-left:16px;padding-right:16px}.fsensor{align-items:flex-start}}
 .progress > div{height:100%;background:var(--accent)}
 .wrap .footer .spacer{flex:1}
@@ -1962,7 +1994,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   constructor() {
     super();
     this._root = this.attachShadow({ mode: "open" });
-    this._s = { tab: tabFromHash() || "Now", setup: null, openInfo: null, openDd: null, askOpen: false, askConfirm: false };
+    this._s = { tab: tabFromHash() || "Now", setup: null, openInfo: null, openDd: null };
     this._data = null;
     // The Chart kit keeps what each chart shows (zoom, the moment read, hidden series) across redraws.
     this._ck = new ChartKit({ render: () => this._render() });
@@ -2093,9 +2125,6 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "dd") this._set({ openDd: this._s.openDd === v ? null : v, openInfo: null });
     else if (act === "dd-close") this._set({ openDd: null });
     else if (act === "dd-pick") { const i = v.lastIndexOf("|"); this._s.openDd = null; this._ddPick(v.slice(0, i), v.slice(i + 1)); }
-    else if (act === "ask-open") this._set({ askOpen: !this._s.askOpen });
-    else if (act === "ask-confirm") this._set({ askConfirm: v === "1" });
-    else if (act === "ask-check") { this._s.askConfirm = false; this._ws({ type: "underfloor_heating/ask/check", start: v === "start" }).then(() => this._render()); }
     else if (act === "ask-mode" && this._draft) { const st = this._draft.settings; st.ask_mode = v; if (v === "fixed" && st.ask_fixed == null) st.ask_fixed = this._data?.ask?.fixed ?? st.mixing + st.floor_margin; this._render(); }
     else if (act === "goto-err") this._gotoErr();
     else if (act === "loop") { const [n, mode] = v.split(":"); this._ws({ type: "underfloor_heating/loop/set", n: Number(n), mode }); }
@@ -2415,16 +2444,19 @@ class UnderfloorHeatingPage extends HTMLElement {
       : openLoops.length ? `≈ estimate · ${f1(totalFlow)} l/min × Δ ${f1(m.delta)} °C` : "no loop open";
     const pumpState = !p.plug ? "Not controlled" : p.on ? "On" : "Off";
     const pumpNote = !p.plug ? "Choose the pump's plug in Settings → Hardware" : `speed ${p.speed} · starts ${dur(p.start_s)} after the first valve opens`;
-    sections.push(`<section><div class="sl">Manifold now</div><div class="grid g4">
-      <div class="${guardCls}"><span class="lbl codeline">Supply${guardInfo}</span><span class="read">${f1(m.supply)}<span class="unit">°C</span></span><span class="small">${esc(supplyNote)}</span></div>
-      <div class="cell"><span class="lbl">Return</span><span class="read">${f1(m.return)}<span class="unit">°C</span></span><span class="small">${m.delta != null ? `Δ ${f1(m.delta)} °C across the floor` : ""}</span></div>
-      <div class="cell"><span class="lbl">Heat output</span><span class="read">${heat}<span class="unit">kW</span></span><span class="small">${esc(heatNote)}</span></div>
-      <div class="cell"><span class="lbl">Manifold pump</span><span class="read">${pumpState}</span><span class="small">${esc(pumpNote)}</span></div></div></section>`);
-
     if (d.problems.length) {
       sections.push(`<section><div class="sl">Problems <span class="est">· ${d.problems.length} open · each is also a problem sensor in Home Assistant</span></div><div class="band">${d.problems.map((x) =>
         `<div class="drow"><span class="${SEV[x.severity][0]}">${SEV[x.severity][1]}</span><div class="grow"><div>${esc(x.title)}</div><div class="sub">${esc(x.detail)}</div></div>${this._problemAction(x)}</div>`).join("")}</div></section>`);
     }
+
+
+    sections.push(`<section><div class="sl">Manifold now</div><div class="grid g4">
+      <div class="${guardCls}"><span class="lbl codeline">Supply${guardInfo}</span><span class="read">${f1(m.supply)}<span class="unit">°C</span></span><span class="small">${esc(supplyNote)}</span></div>
+      <div class="cell"><span class="lbl">Return</span><span class="read">${f1(m.return)}<span class="unit">°C</span></span><span class="small">${m.delta != null ? `Δ ${f1(m.delta)} °C across the floor` : ""}</span></div>
+      <div class="cell"><span class="lbl">Heat output</span><span class="read">${heat}<span class="unit">kW</span></span><span class="small">${esc(heatNote)}</span>${openLoops.length && m.delta != null ? `<span class="small">${this._deltaReading(m.delta)}</span>` : ""}</div>
+      <div class="cell"><span class="lbl">Manifold pump</span><span class="read">${pumpState}</span><span class="small">${esc(pumpNote)}</span></div></div></section>`);
+
+    sections.push(this._askCard(d));
 
     const manual = d.loops.filter((l) => !l.controllable);
     const manualNote = !manual.length ? "" : !this._linked("room_thermostat")
@@ -2438,103 +2470,92 @@ class UnderfloorHeatingPage extends HTMLElement {
 
     const b = d.boiler;
     const boiler = b.linked
-      ? `<div class="grid g3"><div class="cell"><span class="lbl">Boiler flow</span><span class="read">${f1(b.flow)}<span class="unit">°C</span></span><span class="small">mixing valve takes it down to ${m.mixing}</span></div>
+      ? `<div class="grid g3"><div class="cell"><span class="lbl">Boiler flow</span><span class="read">${f1(b.flow)}<span class="unit">°C</span></span><span class="small">${m.supply != null ? `the mixing valve takes it down to the floor water, ${f1(m.supply)} °C now` : "the mixing valve takes it down to the floor water"}</span></div>
           <div class="cell"><span class="lbl">Flame</span><span class="read">${b.flame == null ? "—" : b.flame ? "On" : "Off"}</span></div>
           <div class="cell"><span class="lbl">State</span><span class="read">${esc(b.status || "—")}</span><span class="small">${esc(b.status_label || "")}</span></div></div>`
       : this._notLinked("Link Boiler to see the water arriving at the manifold, and to let open loops ask it for warm enough water.", "ebus_boiler");
     sections.push(`<section><div class="sl">From Boiler</div>${boiler}</section>`);
-    sections.push(this._askCard(d));
     return `<main>${sections.join("")}</main>`;
   }
 
-  // ---- How warm the floor asks the boiler to be ---------------------------
-  // Worked out from recorded data (asking.py): per temperature the boiler was asked,
-  // the average floor water while a loop was open; the lowest that gives the warmest.
+  // ---- Boiler temperature for the floor -----------------------------------
+  // Adaptive (asking.py): watches the floor water after the mixing valve and asks the boiler for
+  // the least that keeps it where it is wanted; every step is listed with its reason. Or Fixed.
 
-  _askText(a, sent) {
-    const seen = (a.levels || []).filter((l) => l.hours >= 1 / 3);
-    const sup = (t) => seen.find((l) => l.asked === t)?.supply;
-    const notSent = sent ? "" : " Not sent right now: no loop is open.";
-    if (a.state === "fixed") return [`Asking ${a.flow} °C while any loop is open`, `Fixed in Settings. The module does not check whether the floor water reaches the mixing valve setting.${notSent}`, "Fixed", "status online"];
-    if (a.state === "checking") {
-      const c = a.check;
-      return [`Checking · asking ${a.flow} °C until ${hhmm(c.step_ends)}`, `Step ${c.step + 1} of ${c.plan.length}: the boiler is asked ${c.plan.join(", ")} °C in turn, ${Math.round(c.step_s / 60)} min each while a loop is open. Done at about ${hhmm(c.ends)}; then the temperature is worked out again with this data.${notSent}`, "Checking", "status waiting"];
-    }
-    const head = `Asking ${a.flow} °C while any loop is open`;
-    if (a.state === "valve_limit") return [head, `The floor water never gets above ${f1(a.best)} °C, ${f1(a.mixing - a.best)} °C under the valve's ${a.mixing}, however hot the boiler is asked. The boiler gives enough; if the floor feels cool, turn the mixing valve up by hand.${notSent}`, "Check valve", "status warn"];
-    if (a.state === "rising") {
-      const below = seen.length > 1 ? seen[seen.length - 2] : null;
-      return [head, `The floor water was still getting warmer at ${a.chosen} °C, the hottest the boiler has been asked: ${f1(sup(a.chosen))} °C${below ? `, ${f1(sup(a.chosen) - below.supply)} °C more than at ${below.asked} °C` : ""}. Check now tries hotter.${notSent}`, "Still rising", "status waiting"];
-    }
-    if (a.state === "worked_out") {
-      const gain = a.best - sup(a.chosen);
-      return [head, `At ${a.chosen} °C the floor water averaged ${f1(sup(a.chosen))} °C. Asking more gave at most ${f1(gain)} °C warmer water, so ${a.chosen} is enough${a.flow !== a.chosen ? ` (kept within your limits: ${a.flow} °C)` : ""}.${notSent}`, "Worked out", "status online"];
-    }
-    const only = seen.length ? `In the last ${a.days} ${a.days === 1 ? "day" : "days"} the boiler has only been asked ${seen[0].asked} °C long enough` : "There is no recorded floor water yet";
-    const keep = a.flow !== a.starting ? `the floor keeps asking ${a.flow} °C, the last worked-out temperature. Check now compares it with others` : `the floor asks the mixing valve + ${f1(a.starting - a.mixing)} °C`;
-    return [head, `${only}, so there is nothing to compare. Until there is, ${keep}.${notSent}`, "Collecting", "status offline"];
+  _deltaReading(dt) {
+    const k = dt > 8 ? "The floor is cold and soaking up heat." : dt < 2 ? "Under 2: the floor is full, or the rooms are at target." : "Normal: 3–7 °C apart.";
+    const c = dt >= 2 && dt <= 8 ? ' style="color:var(--ok)"' : "";
+    return `<span${c}>${esc(k)}</span>${dt >= 2 && dt <= 8 ? " Over 8, the floor is cold and soaking up heat; under 2, it is full or the rooms are at target." : ""}`;
   }
 
-  _askLadder(a) {
-    const all = a.levels || [];
-    let rows;
-    if (a.state === "checking") {
-      const c = a.check;
-      rows = c.plan.map((t, i) => {
-        const l = all.find((x) => x.asked === t);
-        if (i < c.step && l) return { t, l, why: l.hours < 1 ? `${Math.round(l.hours * 60)} min` : `${f1(l.hours)} h` };
-        if (i === c.step) return { t, now: true, why: "now" };
-        return { t, why: i < c.step ? "no data" : `at ${hhmm(c.step_ends + (i - c.step - 1) * c.step_s)}` };
-      });
-    } else {
-      rows = all.map((l) => ({ t: l.asked, l, thin: l.hours < 1 / 3, why: l.hours < 1 / 3 ? `${Math.round(l.hours * 60)} min · too little` : `${l.hours >= 10 ? Math.round(l.hours) : f1(l.hours)} h${l.asked === a.chosen ? " · chosen" : ""}` }));
+  _askState(a, d) {
+    const ad = a.adaptive, nx = ad.next_at, step = ad.step;
+    const lo = +(ad.want - ad.close).toFixed(2), hi = +(ad.want + ad.close).toFixed(2);
+    const w = ad.last != null ? `${f1(ad.last)} °C` : null;
+    const flow = ad.flow;
+    switch (ad.phase) {
+      case "idle": return ["Nothing asked", `No loop is open. When one opens, it starts at ${a.flow} °C.`, "Idle", "status offline"];
+      case "settling": return ["Started", `Started at ${flow} °C${nx ? `. First check at ${hhmm(nx)}` : ""}: it steps up if the floor water is below ${lo}, down if above ${hi}.`, "Starting", "status waiting"];
+      case "rising": return ["Stepping up", `Floor water ${w}, below ${lo}: asked ${step} °C more.${nx ? ` <span class="mut">Next check at ${hhmm(nx)}: another step if it is still short, or back down if that step added less than ${ad.gain} °C.</span>` : ""}`, "Rising", "status waiting"];
+      case "lower": return ["Trying lower", `Trying ${flow} °C.${nx ? ` <span class="mut">At ${hhmm(nx)} it keeps it if the floor water is still at least ${lo}, or goes back to ${flow + step}.</span>` : ""}`, "Trying lower", "status waiting"];
+      case "valve_limit": return ["Valve limit", `The last step warmed the floor water by less than ${ad.gain} °C. Asking the boiler for more won't help: the mixing valve is holding the floor water at about ${w}. Turn the valve up a little, or set Floor water wanted to ${ad.last != null ? Math.round(ad.last * 2) / 2 : "what it reaches"}.${ad.blocked_until ? ` Trying again at ${hhmm(ad.blocked_until)}.` : ""}`, "Valve limit", "status warn"];
+      case "ceiling": return ["At the most it may ask", `Floor water ${w}, below ${lo}, but ${flow} °C is the most it may ask. Allow more in Settings, or turn the mixing valve up a little.`, "Ceiling", "status warn"];
+      case "lowest": return ["At the least it may ask", `Floor water ${w}, above ${hi}, but ${flow} °C is the least it may ask. Lower Never ask less than in Settings, or the mixing valve.`, "Lowest", "status warn"];
+      default: {
+        const at = ad.held_since != null ? ad.held_since + ad.lower_s : null;
+        return ["Holding", `Holding: the floor water has been where you want it${ad.held_since ? ` since ${hhmm(ad.held_since)}` : ""}.${at && flow > ad.low ? ` <span class="mut">At ${hhmm(at)} it will try ${Math.max(flow - step, ad.low)} °C, and come back to ${flow} if the floor water drops below ${lo}.</span>` : ""}`, "Holding", "status online"];
+      }
     }
-    const vals = rows.filter((r) => r.l).map((r) => r.l.supply);
-    if (!rows.length) return `<div class="row"><div class="grow small">No recorded floor water yet. The bars appear as the boiler gets asked different temperatures.</div></div>`;
-    const lo = vals.length ? Math.floor(Math.min(...vals) - 2) : 0, hi = vals.length ? Math.max(...vals) + 0.5 : 1;
-    return `<div class="ladhead"><span class="lbl">Boiler asked</span><span class="lbl">Floor water, average</span><span class="lbl">Data</span></div>
-      <div class="ladder">${rows.map((r) => {
-        const pick = r.l && r.t === a.chosen && a.state !== "checking";
-        const w = r.l ? Math.max(4, Math.min(100, ((r.l.supply - lo) / (hi - lo)) * 100)) : 0;
-        return `<div class="lad${pick ? " pick" : ""}${r.thin ? " thin" : ""}${r.l ? "" : " next"}"><span class="k">${r.t} °C</span><span class="track"><span class="fill" style="width:${w.toFixed(1)}%"></span><span class="v">${r.l ? f1(r.l.supply) + " °C" : r.now ? "asking now…" : "not seen yet"}</span></span><span class="why">${esc(r.why)}</span></div>`;
-      }).join("")}</div>`;
   }
 
-  _askConfirm(a) {
-    const plan = a.check?.plan || this._plan(a);
-    const now = Date.now() / 1000, step = 1800;
-    return `<div class="row tall"><div class="grow"><div>Start the check?</div><div class="sub">For about ${f1((plan.length * step) / 3600)} hours the boiler is asked these temperatures in turn, ${step / 60} min each, instead of ${a.flow} °C. The mixing valve still limits what reaches the floor, so the floor gets at most what the valve is set to. Radiator rooms keep getting what they ask for.</div></div></div>
-      <div class="ladder">${plan.map((t, i) => `<div class="lad next"><span class="k">${t} °C</span><span class="track"><span class="v">step ${i + 1}</span></span><span class="why">${hhmm(now + i * step)}–${hhmm(now + (i + 1) * step)}</span></div>`).join("")}</div>
-      <div class="row tall wrapsm"><div class="grow small">Runs only while a loop is open; if every loop closes, it pauses and carries on when one opens. Stop at any time: the module goes back to the worked-out temperature and keeps what it measured so far.</div><button class="btn sm quiet" data-act="ask-confirm" data-v="0">Cancel</button><button class="btn sm primary" data-act="ask-check" data-v="start">Start check</button></div>`;
-  }
-
-  _plan(a) {
-    const lo = a.mixing + 1, hi = a.max;
-    return [...new Set([-4, -2, 0, 2, 4].map((k) => Math.round(Math.min(Math.max(a.flow + k, lo), hi))))].sort((x, y) => x - y);
-  }
-
-  _askRule(a) {
-    const since = a.since && a.start && a.since >= a.start ? " (since the valve setting or pump speed changed)" : "";
-    return `Worked out from the last ${a.days} ${a.days === 1 ? "day" : "days"}${since}, only while a loop is open and the pump runs. Asks for the lowest temperature whose floor water is within 0.5 °C of the warmest. Worked out again every day at 12:00${a.computed_at ? ` · last at ${hhmm(a.computed_at)}` : ""}.`;
+  _askSteps(ad) {
+    const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+    const all = ad.steps || [];
+    const rows = [];
+    all.forEach((x, i) => {
+      if (x.t * 1000 < day0.getTime()) return;
+      const prev = i ? all[i - 1].flow : null;
+      const dv = prev != null ? x.flow - prev : 0;
+      const sign = dv > 0 ? `+${dv}` : `−${-dv}`;
+      const [v, c] = x.kind === "start" ? [`${x.flow} °C`, ""]
+        : x.kind === "hold" ? [`holding ${x.flow} °C`, "ok"]
+          : x.kind === "ceiling" || x.kind === "lowest" ? [`at ${x.flow} °C`, "warn"]
+            : dv ? [`${sign} → ${x.flow} °C`, dv > 0 || x.kind === "limit" ? "up" : ""] : [`${x.flow} °C`, ""];
+      rows.push(`<div class="akstep"><span class="t">${hhmm(x.t)}</span><span class="v ${c}">${esc(v)}</span><span class="why">${esc(x.why)}</span></div>`);
+    });
+    return rows.length ? rows.reverse().join("") : `<div class="row"><div class="grow small">No steps yet today.</div></div>`;
   }
 
   _askCard(d) {
     const a = d.ask;
-    const title = `<div class="sl">How warm the floor asks the boiler to be</div>`;
-    if (!d.boiler.linked) return `<section>${title}${this._notLinked("Link Boiler so open loops can ask it for warm enough water. The module then works out how warm from the recorded floor water.", "ebus_boiler")}</section>`;
-    const [head, sub, pill, cls] = this._askText(a, d.floor_minimum.sent);
-    const top = `<div class="row tall"><div class="grow"><div>${esc(head)}</div><div class="sub">${esc(sub)}</div></div><span class="${cls}">${pill}</span></div>`;
-    if (a.state === "fixed") return `<section>${title}<div class="band">${top}${this._askChart()}</div></section>`;
-    const open = this._s.askOpen || a.state === "checking" || this._s.askConfirm;
-    const btn = a.state === "checking" ? `<button class="btn sm quiet" data-act="ask-check" data-v="stop">Stop</button>` : `<button class="btn sm quiet" data-act="ask-confirm" data-v="1">Check now</button>`;
-    const inner = this._s.askConfirm && a.state !== "checking" ? this._askConfirm(a)
-      : `${this._askLadder(a)}<div class="row tall wrapsm"><div class="grow small">${esc(a.state === "checking" ? "Only runs while a loop is open. Stop returns to the worked-out temperature, keeping the data gathered so far." : this._askRule(a))}</div>${btn}</div>`;
-    return `<section>${title}<div class="band">${top}${this._askChart()}
-      <button class="disc" data-act="ask-open" aria-expanded="${open}">${a.state === "checking" ? "Check in progress" : "How this temperature was worked out"}<span class="chev">${open ? "Hide ▴" : "Show ▾"}</span></button>
-      ${open ? inner : ""}</div></section>`;
+    const fixed = a.mode === "fixed";
+    const title = `<div class="sl">Boiler temperature for the floor <span class="est">— ${fixed ? "Fixed" : "Adaptive"}</span></div>`;
+    if (!d.boiler.linked) return `<section>${title}${this._notLinked("Link Boiler so open loops can ask it for warm enough water.", "ebus_boiler")}</section>`;
+    const sup = d.manifold.supply;
+    if (fixed) {
+      const top = `<div class="aktop">
+        <div class="akn"><span class="lbl">Asking the boiler</span><span class="big">${a.flow}<span class="unit">°C</span></span><span class="small">fixed, as set in Settings${d.floor_minimum.sent ? "" : " · not sent: no loop open"}</span></div>
+        <div class="akn"><span class="lbl">Floor water</span><span class="big">${f1(sup)}<span class="unit">°C</span></span><span class="small">now</span></div>
+        <div class="aktext"><div>Always ${a.flow} °C while a loop is open. Nothing adjusts it.</div><div class="small">The floor water is whatever the mixing valve makes from ${a.flow} °C. To have it kept at a temperature you choose, switch to Adaptive in Settings.</div></div></div>`;
+      return `<section>${title}<div class="band">${top}${this._askChart(null)}</div></section>`;
+    }
+    const ad = a.adaptive;
+    const lo = ad.want - ad.close, hi = ad.want + ad.close;
+    const shown = ad.last != null ? ad.last : sup;
+    const inBand = shown != null && shown >= lo && shown <= hi;
+    const [, text, pill, cls] = this._askState(a, d);
+    const s0 = ad.want - 3, s1 = ad.want + 2, pos = (v) => Math.max(0, Math.min(100, ((v - s0) / (s1 - s0)) * 100));
+    const bar = `<div class="akbar" role="img" aria-label="Floor water ${shown != null ? f1(shown) : "unknown"} °C, wanted ${f1(lo)} to ${f1(hi)}"><span class="band" style="left:${pos(lo).toFixed(1)}%;width:${(pos(hi) - pos(lo)).toFixed(1)}%"></span>${shown != null ? `<span class="mark${inBand ? "" : " off"}" style="left:${pos(shown).toFixed(1)}%"></span>` : ""}</div>
+      <div class="akscale"><span>${f1(s0)}</span><span>wanted ${f1(lo)}–${f1(hi)}</span><span>${f1(s1)}</span></div>`;
+    const top = `<div class="aktop">
+      <div class="akn"><span class="lbl">Asking the boiler</span><span class="big">${a.flow}<span class="unit">°C</span></span><span class="small">between ${ad.low} and ${ad.high}${d.floor_minimum.sent ? "" : " · not sent: no loop open"}</span></div>
+      <div class="akn"><span class="lbl">Floor water</span><span class="big${shown == null ? "" : inBand ? " ok" : " off"}">${f1(shown)}<span class="unit">°C</span></span><span class="small">wanted ${+ad.want} ± ${ad.close} · ${ad.last != null ? `last ${Math.round(ad.check_s / 60)} min` : "now"}</span></div>
+      <div class="aktext">${bar}<div class="aknow"><span class="${cls}">${pill}</span> ${text}</div></div></div>`;
+    return `<section>${title}<div class="band">${top}${this._askChart(ad)}
+      <div class="row akhead"><span class="lbl">Steps today</span></div>${this._askSteps(ad)}</div></section>`;
   }
 
-  _askChart() {
+  _askChart(ad) {
     const sel = this._sel("ax");
     const controls = this._pk.bar("ax", this._pkCfg("ax"));
     const wait = (text) => `<div class="chart"><div class="ck-top"><span class="small"></span><div class="ck-ctl">${controls}</div></div><div class="empty">${esc(text)}</div></div>`;
@@ -2574,13 +2595,16 @@ class UnderfloorHeatingPage extends HTMLElement {
         one("ask", "Boiler asked", A, "sw dash", "");
         one("sup", "Supply", T, "sw", `background:${colour.sup}`);
         one("ret", "Return", T, "sw", `background:${colour.ret}`);
+        if (ad && !w.hidden.has("want")) vals.push({ k: "wanted", v: `${f1(ad.want - ad.close)}–${f1(ad.want + ad.close)} °C`, was: null, swc: "sw", sw: "background:var(--ok);opacity:.45" });
         return { t: at, time: P._when(at - half), vals, tail: was ? `was = ${P._when(at - half - shift)}` : "" };
       },
       snapLabel: (t) => P._when(t),
       panels: (w) => {
         const keys = ["ask", "ret", "sup"].filter((k) => !w.hidden.has(k));
         const values = keys.flatMap((k) => [...ChartKit.seen(cur.pts[k], w), ...(was ? ChartKit.seen(was.pts[k], w) : [])]);
-        const sc = P._tScale(values, H);
+        const band = ad && !w.hidden.has("want");
+        const sc = P._tScale(band && values.length ? [...values, ad.want - ad.close, ad.want + ad.close] : values, H);
+        const wantRect = band && values.length ? (() => { const y0 = sc.y(ad.want + ad.close), y1 = sc.y(ad.want - ad.close); return `<rect x="0" y="${y0.toFixed(1)}" width="1000" height="${Math.max(1, y1 - y0).toFixed(1)}" fill="var(--ok)" fill-opacity=".22"></rect>`; })() : "";
         const draw = (k, pts, faint) => {
           const d = k === "ask" ? P._stepPath(pts, w, sc.y, cur.S) : ChartKit.path(pts, w, sc.y);
           return `<path d="${d}" fill="none" stroke="${colour[k]}"${faint ? ' stroke-opacity=".35"' : ""} stroke-width="${faint ? 1.25 : k === "ask" ? 1.5 : 1.75}"${k === "ask" ? ' stroke-dasharray="5 4"' : ""} vector-effect="non-scaling-stroke"></path>`;
@@ -2589,10 +2613,11 @@ class UnderfloorHeatingPage extends HTMLElement {
         const lines = keys.map((k) => draw(k, cur.pts[k], false)).join("");
         const empty = values.length ? "" : `<div class="ck-empty">${keys.length ? "No readings recorded here yet." : "Every line is hidden. Turn one on below."}</div>`;
         return `<div class="ck-p" style="height:${H}px">${ChartKit.ylabs(sc.ticks, P._deg)}
-          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${faint}${lines}</svg>${empty}</div>`;
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${wantRect}${faint}${lines}</svg>${empty}</div>`;
       },
       legend: [{ id: "sup", label: "Supply", swc: "sw", sw: `background:${colour.sup}` }, { id: "ret", label: "Return", swc: "sw", sw: `background:${colour.ret}` },
-        { id: "ask", label: "Boiler asked", swc: "sw dash", sw: "" }],
+        { id: "ask", label: "Boiler asked", swc: "sw dash", sw: "" },
+        ...(ad ? [{ id: "want", label: "Wanted", swc: "sw", sw: "background:var(--ok);opacity:.45" }] : [])],
       extras: was ? `<span class="small lgk">faint lines: ${esc(sel.cmp.label.toLowerCase())}</span>` : "",
     });
   }
@@ -2684,6 +2709,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   _chartKeys(which) { return which === "hx" ? ["tl", "mani", "heat", "pumph"] : ["ask"]; }
 
   _ddPick(key, value) {
+    if (key.startsWith("rm:") && this._draft) { this._ruleMode(key.slice(3), value); return; }
     if ((key.startsWith("rs:") || key.startsWith("rf:")) && this._draft) {
       const area = key.slice(3);
       this._touchArea(area);
@@ -2771,41 +2797,59 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _askSection(d, data) {
     const s = d.settings, a = data?.ask;
-    const auto = s.ask_mode !== "fixed";
-    const savedAuto = a?.mode !== "fixed"; // a check needs Automatic saved, not just picked
-    const mode = `<div class="seg" role="group" aria-label="How to decide">${[["auto", "Automatic"], ["fixed", "Fixed"]].map(([k, l]) => `<button class="${(k === "auto") === auto ? "on" : ""}" aria-pressed="${(k === "auto") === auto}" data-act="ask-mode" data-v="${k}">${l}</button>`).join("")}</div>`;
+    const adaptive = s.ask_mode !== "fixed";
+    const mode = `<div class="seg" role="group" aria-label="How to decide">${[["fixed", "Fixed"], ["adaptive", "Adaptive"]].map(([k, l]) => `<button class="${(k === "adaptive") === adaptive ? "on" : ""}" aria-pressed="${(k === "adaptive") === adaptive}" data-act="ask-mode" data-v="${k}">${l}</button>`).join("")}</div>`;
+    const line = adaptive ? "Watches the floor water after the mixing valve and asks the boiler for the least that keeps it where you want it. Every step, and why, is listed on Now."
+      : "Always the same temperature. Simple; nothing adjusts.";
     let body;
-    if (!auto) {
-      body = `<div class="row tall formrow"><div class="form2"><div><div class="lbl">Ask the boiler for</div>${this._num("settings.ask_fixed", s.ask_fixed, { step: 0.5, min: s.mixing, max: s.ask_max, unit: "°C", aria: "Fixed temperature" })}<div class="small">Sent while any loop is open and never changed by the module. Too low and the floor gets cooler water than the valve is set to: when little heat is needed the boiler switches on and off, and its water swings several degrees around what it is asked.</div></div></div></div>`;
+    if (!adaptive) {
+      body = `<div class="row tall formrow"><div class="form2"><div><div class="lbl">Ask</div>${this._num("settings.ask_fixed", s.ask_fixed, { step: 0.5, min: s.mixing, max: s.ask_max, unit: "°C", aria: "Fixed temperature" })}<div class="small">Always this while a loop is open, whatever the floor water does.</div></div></div></div>`;
     } else {
-      const [head, , pill, cls] = a ? this._askText(a, true) : ["", "", "", ""];
-      const hours = a ? a.levels.reduce((x, l) => x + l.hours, 0) : 0;
-      const now = a && a.mode === "auto" ? `<div class="row tall wrapsm"><div class="grow"><div>Now asking ${a.flow} °C</div><div class="sub">${a.computed_at ? `Worked out at ${hhmm(a.computed_at)} from ${f1(hours)} h of data. ` : ""}Worked out again every day at 12:00, after a check, and when Home Assistant starts. The chart, and how it was worked out, are on Now.</div></div><span class="${cls}">${pill}</span></div>` : "";
-      let check;
-      if (a?.check) {
-        check = `<div class="row tall wrapsm"><div class="grow"><div>Checking · step ${a.check.step + 1} of ${a.check.plan.length} · asking ${a.flow} °C until ${hhmm(a.check.step_ends)}</div><div class="sub">Done at about ${hhmm(a.check.ends)}. Then the module works out the temperature again straight away, with this data in it. The bars on Now fill in as it goes.</div></div><span class="status waiting">Checking</span><button class="btn sm quiet" data-act="ask-check" data-v="stop">Stop</button></div>`;
-      } else if (this._s.askConfirm && a) {
-        check = this._askConfirm(a);
-      } else if (!savedAuto) {
-        check = `<div class="row tall"><div class="grow small">Save Automatic first; then a check can run.</div></div>`;
-      } else {
-        check = `<div class="row tall wrapsm"><div class="grow"><div>Check every temperature now</div><div class="sub">Normally the data fills in by itself as the boiler gets asked different temperatures during the day. After you turn the mixing valve knob, this gets fresh data in about 2.5 hours instead.</div></div><button class="btn sm" data-act="ask-confirm" data-v="1"${a ? "" : " disabled"}>Start check…</button></div>`;
+      let now = "";
+      if (a && a.mode === "adaptive" && a.adaptive) {
+        const ad = a.adaptive;
+        const [, text, pill, cls] = this._askState(a, data);
+        now = `<div class="row tall wrapsm"><div class="grow"><div>Now asking ${a.flow} °C${ad.last != null ? ` · floor water ${f1(ad.last)} °C` : ""}</div><div class="sub">${text}</div></div><span class="${cls}">${pill}</span></div>`;
       }
-      body = `${now}<div class="row tall formrow"><div class="form2">
-          <div><div class="lbl">Use data from the last</div>${this._num("settings.ask_days", s.ask_days, { step: 1, min: 1, max: 10, unit: "days", aria: "Days of data" })}<div class="small">Read from Home Assistant's history, so it works straight away, with no waiting after installing. Only time with a loop open and the pump running counts. Fewer days follow changes sooner; more days give steadier numbers.</div></div>
-          <div><div class="lbl">Never ask for more than</div>${this._num("settings.ask_max", s.ask_max, { step: 1, min: s.mixing + 1, max: 75, unit: "°C", aria: "Highest request" })}<div class="small">The mixing valve still limits what reaches the floor pipes.</div></div></div></div>${check}`;
+      const f = (field, label, opts, hint) => `<div><div class="lbl">${label}</div>${this._num(`settings.${field}`, s[field], { aria: label, ...opts })}<div class="small">${hint}</div></div>`;
+      const group = (name, items) => `<div class="row akgroup"><span class="lbl">${name}</span></div><div class="row tall formrow"><div class="form2">${items.join("")}</div></div>`;
+      const dur = (sec) => { const m = Math.round(sec / 60); return m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} min`; };
+      const n = (v) => (typeof v === "number" ? +v.toFixed(2) : v);
+      const lo = n(s.ask_want - s.ask_close), hi = n(s.ask_want + s.ask_close);
+      const rules = [
+        `When the first loop opens, ask ${n(s.ask_start)} °C. Every ${dur(s.ask_check_s)}, look at the floor water averaged since the last check.`,
+        `Floor water below ${lo} °C (wanted ${n(s.ask_want)} − ${n(s.ask_close)}): ask ${n(s.ask_step)} °C more, up to ${n(s.ask_max)} °C.`,
+        `If that step warmed the floor water by less than ${n(s.ask_gain)} °C, take it back and stop stepping up: the mixing valve is the limit. Now says so, and suggests turning the valve up or lowering Floor water wanted. It tries again after ${dur(s.ask_lower_s)}.`,
+        `Floor water between ${lo} and ${hi} °C: hold. After holding ${dur(s.ask_lower_s)}, try ${n(s.ask_step)} °C less, never below ${n(s.ask_min)} °C. If the floor water then drops below ${lo} °C, go back up and hold another ${dur(s.ask_lower_s)}.`,
+        `Floor water above ${hi} °C: ask ${n(s.ask_step)} °C less straight away.`,
+      ];
+      body = `${now}${group("The floor", [
+        f("ask_want", "Floor water wanted", { step: 0.5, min: 20, max: s.guard_warn - 1, unit: "°C" }, "What should reach the floor pipes. Check the floor with your hand or a thermal camera: about 25–26 °C at the surface is warm and safe for most floors."),
+        f("ask_close", "Close enough", { step: 0.1, min: 0.1, max: 3, unit: "± °C" }, "Floor water this close to wanted counts as reached.")])}
+      ${group("The boiler", [
+        f("ask_start", "Start at", { step: 1, min: s.ask_min, max: s.ask_max, unit: "°C" }, "Asked when the first loop opens, and after a restart."),
+        f("ask_min", "Never ask less than", { step: 1, min: 20, max: s.ask_max, unit: "°C" }, "Below this the mixing valve starves even if the floor water looks fine for a while."),
+        f("ask_max", "Never ask more than", { step: 1, min: s.mixing + 1, max: 75, unit: "°C" }, "The highest it may go, however short the floor water falls.")])}
+      ${group("Steps", [
+        f("ask_step", "Step", { step: 0.5, min: 0.5, max: 10, unit: "°C" }, "Added or taken off each time."),
+        f("ask_check_s", "Check every", { scale: 60, step: 5, min: 5, max: 120, unit: "min" }, "The floor water settles 5–10 min after a change."),
+        f("ask_lower_s", "Try lower every", { scale: 60, step: 30, min: 30, max: 1440, unit: "min" }, "While the floor water holds, how often to try one step down."),
+        f("ask_gain", "A step up must add at least", { step: 0.1, min: 0.05, max: 3, unit: "°C" }, "Less than this and the mixing valve is the limit, not the boiler.")])}
+      <div class="row akgroup"><span class="lbl">What it does, with these numbers</span></div>
+      <ol class="akrules">${rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ol>`;
     }
     return `<section><div class="sl">Boiler temperature for the floor</div><div class="band">
-      <div class="row tall"><div class="grow small">The mixing valve can only cool water, never heat it, so the boiler has to send water hotter than the valve's setting. How much hotter depends on the boiler: when little heat is needed it switches on and off, and its water swings by several degrees. So the module watches how warm the floor water actually gets for each boiler temperature, and asks for the lowest one that still gives the warmest floor water.</div></div>
-      <div class="row tall wrapsm"><div class="grow"><div>How to decide</div></div>${mode}</div>${body}</div></section>`;
+      <div class="row tall"><div class="grow small">What the boiler is asked for while a floor loop is open. The mixing valve cools that water to its own setting before it reaches the floor pipes, and it only gets there when the boiler sends water well above it. Too low and the floor water falls short; too high and the boiler works harder for nothing.</div></div>
+      <div class="row tall wrapsm"><div class="grow"><div>How to decide</div><div class="sub">${line}</div></div>${mode}</div>${body}</div></section>`;
   }
+
 
   // ---- History, Settings, Setup (Tasks 13–15) -----------------------------
   // ---- Settings -----------------------------------------------------------
 
   _clickMore(act, v, el) {
     const d = this._draft;
-    if (act === "revert") { this._root.activeElement?.blur(); this._draft = this._freshDraft(); this._error = null; this._fieldErr = null; Object.assign(this._s, { editLoop: null, pk: null, askConfirm: false, acOpen: null }); this._render(); }
+    if (act === "revert") { this._root.activeElement?.blur(); this._draft = this._freshDraft(); this._error = null; this._fieldErr = null; Object.assign(this._s, { editLoop: null, pk: null, acOpen: null }); this._render(); }
     else if (act === "save") this._save();
     else if (act === "vtype" && d) { const [n, t] = v.split(":"); if (n === "all") Object.values(d.loops).forEach((l) => { l.valve_type = t; }); else d.loops[n].valve_type = t; this._render(); }
     else if (act === "order" && d) {
@@ -3216,6 +3260,19 @@ class UnderfloorHeatingPage extends HTMLElement {
     return { buttons, panel };
   }
 
+  /** A picker as a field: the chosen entity's name, id and reading in a box with ▼; the whole box opens the search. */
+  _pickBox(key, field, current, kind, { first = [], tag = null, placeholder = "Choose…", warnTag = false } = {}) {
+    const p = this._picker(key, field, current, kind, { first, tag });
+    const open = this._s.pk === key;
+    const st = current ? this._hass?.states?.[current] : null;
+    const name = current ? st?.attributes?.friendly_name || current : placeholder;
+    const reading = st && kind === "temp" ? ` · ${st.state}${st.attributes?.unit_of_measurement || ""}` : "";
+    const note = current && tag ? tag(current) : "";
+    const btn = `<button type="button" class="pkbox${open ? " open" : ""}${note && warnTag ? " warn" : ""}${current ? "" : " empty"}" data-act="pk-open" data-v="${esc(key)}" aria-expanded="${open}" aria-label="${esc(current ? `${name}, change` : placeholder)}">
+      <span class="pkb-main"><span class="pkb-name">${esc(name)}${esc(reading)}</span>${current ? `<span class="pkb-id">${esc(current)}</span>` : ""}</span></button>`;
+    return { box: btn, panel: p.panel ? `<div class="rs-panel">${p.panel}</div>` : "", note };
+  }
+
   _setPath(path, value) {
     const parts = path.split(".");
     let o = this._draft;
@@ -3546,18 +3603,18 @@ class UnderfloorHeatingPage extends HTMLElement {
         <span class="vcell small">${dropIcon(live?.valve)}${esc(vnow)}</span>
         <button class="btn sm quiet" data-act="edit-loop" data-v="${l.n}" aria-expanded="${editing}">${editing ? "Close" : "Edit"}</button></div>`;
       if (!editing) return row;
-      const rp = this._picker(`relay${l.n}`, `loops.${l.n}.relay`, l.relay, "relay");
-      const rules = shown.map((a) => this._ruleRow(d, a)).join("");
+      const rp = this._pickBox(`relay${l.n}`, `loops.${l.n}.relay`, l.relay, "relay", { placeholder: "Choose the relay" });
       const err = this._fieldErrFor(`loops.${l.n}.areas`);
+      const erow = (label, body, field = "") => `<div class="erow"${field ? ` data-field="${field}"` : ""}><span class="el">${label}</span><div class="ebody">${body}</div></div>`;
+      const areaHead = shown.length ? `<div class="arules"><div class="arhead"><div>How each area opens the loop</div><div class="small">The loop opens while any of its areas is below its target.</div></div>
+          <div class="argrid ahead"><span>Area</span><span>How it’s decided</span><span>Sensor or area</span><span>Opens below</span></div>${shown.map((a) => this._ruleRow(d, a, l.n)).join("")}</div>` : "";
       return row + `<div class="leditor">
-        <div class="row tall formrow"><div class="form2">
-          <div><div class="lbl">Name</div>${this._text(`loops.${l.n}.name`, l.name, `Loop ${l.n} name`)}<div class="small">Shown everywhere as "${esc(fullName(l))}": on Now, in the history and in the logbook.</div></div>
-          <div><div class="lbl codeline">Valve type${typeInfo}</div><div class="seg" role="group">${[["no", "Normally open"], ["nc", "Normally closed"]].map(([k, label]) => `<button class="${l.valve_type === k ? "on" : ""}" data-act="vtype" data-v="${l.n}:${k}">${label}</button>`).join("")}</div><div class="small">Normally open valves draw power to close.</div></div></div></div>
-        <div class="row tall wrapsm"><div class="grow"><div>Relay</div><div class="mono left">${esc(l.relay)}</div></div>${rp.buttons}</div>${rp.panel}
-        <div class="fieldblock" data-field="loops.${l.n}.areas"><span class="fl">Heats</span>
-          ${this._ac(`loop:${l.n}`, shown, { sug, aria: "Areas this loop heats" })}${ferrHtml(err)}
-          <span class="hint">Areas come from Home Assistant. <button class="lnk quiet" data-act="ha-areas">Missing one? Add it in Home Assistant.</button></span></div>
-        ${rules}
+        ${erow("Name", `<div class="ewide">${this._text(`loops.${l.n}.name`, l.name, `Loop ${l.n} name`)}</div><div class="small">Shown everywhere as "${esc(fullName(l))}": on Now, in the history and in the logbook.</div>`)}
+        ${erow(`<span class="codeline">Valve type${typeInfo}</span>`, `<div class="seg" role="group" aria-label="Valve type">${[["no", "Normally open"], ["nc", "Normally closed"]].map(([k, label]) => `<button class="${l.valve_type === k ? "on" : ""}" data-act="vtype" data-v="${l.n}:${k}">${label}</button>`).join("")}</div><div class="small">Normally open valves draw power to close.</div>`)}
+        ${erow("Relay", `<div class="ewide">${rp.box}</div>${rp.panel}<div class="small">The switch that opens and closes this loop.</div>`)}
+        ${erow("Heats", `${this._ac(`loop:${l.n}`, shown, { sug, aria: "Areas this loop heats" })}${ferrHtml(err)}
+          <span class="small">Areas come from Home Assistant. <button class="lnk quiet" data-act="ha-areas">Missing one? Add it in Home Assistant.</button></span>`, `loops.${l.n}.areas`)}
+        ${areaHead}
         <div class="leditfoot"><span class="spacer"></span><button class="btn sm primary" data-act="edit-loop" data-v="${l.n}">Done</button></div></div>`;
     }).join("");
     const unmatched = migrating ? (this._unmatched || []).map((u) => `<div class="exrow warnrow"><div class="lname"><div class="nm">“${esc(u.name)}”</div><div class="small">old room · ${u.loops.length ? (u.loops.length === 1 ? "loop " : "loops ") + u.loops.join(", ") : "on no loop"}</div></div>
@@ -3569,33 +3626,41 @@ class UnderfloorHeatingPage extends HTMLElement {
     return `<section><div class="sl">Loops <span class="est">${est}</span></div><div class="band">${use}${head}${rows}${unmatched}</div></section>`;
   }
 
-  _ruleRow(d, a) {
+  _ruleRow(d, a, n = null) {
     const name = this._areaName(a), r = this._ruleOf(d, a), room = this._areaById(a)?.room;
-    const modes = [["sensor", "Its own sensor"], ["follow", "Follow another area"], ["keep_warm", "Keep warm all season"]];
-    const seg = `<div class="seg sm" role="group" aria-label="How ${esc(name)} is decided" data-field="area_rules.${esc(a)}.mode">${modes.map(([k, label]) =>
-      `<button type="button" class="${r.mode === k ? "on" : ""}" aria-pressed="${r.mode === k}" data-act="arule" data-v="${esc(a)}|${k}">${label}</button>`).join("")}</div>`;
-    let dd = "", field = `area_rules.${a}.mode`;
+    const modes = [["sensor", "Its own sensor"], ["follow", "Follows another area"], ["keep_warm", "Keep warm all season"]];
+    const how = this._dd(`rm:${a}`, modes, r.mode || null, { aria: `How ${name} is decided`, placeholder: "Not decided", field: `area_rules.${a}.mode` });
+    let what = "", target = `<span class="small">—</span>`, field = `area_rules.${a}.mode`;
     if (r.mode === "sensor") {
       field = `area_rules.${a}.sensor`;
       const mine = this._areaById(a)?.sensors || [];
-      const p = this._picker(`rs:${a}`, field, r.sensor || null, "temp", { first: mine, tag: (id) => this._ownTemp(id) ? "the device’s own temperature, not the room" : "" });
-      const st = r.sensor ? this._hass?.states?.[r.sensor] : null;
-      const cur = r.sensor
-        ? `<span class="rs-cur"><b>${esc(st?.attributes?.friendly_name || r.sensor)}</b><small>${esc(r.sensor)}${st ? ` · ${esc(st.state)}${esc(st.attributes?.unit_of_measurement || "")}` : ""}${this._ownTemp(r.sensor) ? ' · <span class="pk-note">the device’s own temperature, not the room</span>' : ""}</small></span>`
-        : `<span class="rs-cur small">${mine.length ? "No sensor chosen" : `No sensor in ${esc(name)} · choose one`}</span>`;
-      dd = `<div class="dec-line"><span class="dec-k">Sensor</span><div class="dec-v dec-pick">${cur}<span class="dec-btns">${p.buttons}</span></div></div>`
-        + (p.panel ? `<div class="rs-panel">${p.panel}</div>` : "")
-        + `<div class="dec-line"><span class="dec-k">Target</span><div class="dec-v">${this._num(`area_rules.${a}.target`, r.target ?? 21, { step: 0.5, min: 10, max: 30, unit: "°C", aria: `${name} target` })}<span class="small">The loop opens when ${esc(name)} is below it.</span></div></div>`;
+      const chip = (id) => this._ownTemp(id) ? "the device’s own temperature, not the room" : "";
+      const p = this._pickBox(`rs:${a}`, field, r.sensor || null, "temp", { first: mine, tag: chip, warnTag: true,
+        placeholder: mine.length ? "Choose a sensor" : `No sensor in ${name} · choose one` });
+      what = `${p.box}${p.note ? `<span class="small arwarn">⚠ The device’s own temperature, not the room. Pick a room sensor when you have one.</span>` : ""}${p.panel}`;
+      target = this._num(`area_rules.${a}.target`, r.target ?? 21, { step: 0.5, min: 10, max: 30, unit: "°C", aria: `${name} target` });
     } else if (r.mode === "follow") {
       field = `area_rules.${a}.follow_area`;
       const opts = this._areaList().filter((x) => x.id !== a).map((x) => [x.id, x.name]);
-      dd = `<div class="dec-line"><span class="dec-k">Follows</span><div class="dec-v">${this._dd(`rf:${a}`, opts, r.follow_area || null, { aria: "Area to follow", placeholder: "Choose an area", field })}</div></div>`;
+      what = this._dd(`rf:${a}`, opts, r.follow_area || null, { aria: "Area to follow", placeholder: "Choose an area", field });
+      target = `<span class="small">${r.follow_area ? `${esc(this._areaName(r.follow_area))}’s` : "—"}</span>`;
+    } else if (r.mode === "keep_warm") {
+      what = `<span class="small">Open whenever the heating season is on.</span>`;
+    } else {
+      what = `<span class="small">${room ? "Nothing then: the loop stays as you set it." : "Not decided yet: the loop stays as you set it."}</span>`;
     }
-    const note = (!r.mode ? `<span class="small">${room ? "Nothing then: the loop stays as you set it." : "Not decided yet: the loop stays as you set it."}</span>`
-      : "")
-      + (room ? `<span class="small">Used once ${esc(name)} is no longer in a Room Thermostat room. If Room Thermostat itself stops, the loop behaves as today: with no news for 10 min it counts as no demand and closes.</span>` : "");
-    const label = room ? `If ${esc(name)} leaves Room Thermostat:` : `How is ${esc(name)} decided?`;
-    return `<div class="dec${room ? " fallback" : ""}"><span class="dec-l">${label}</span><div class="dec-body">${seg}${dd}${note ? `<div class="dec-note">${note}</div>` : ""}${ferrHtml(this._fieldErrFor(field))}</div></div>`;
+    const others = n == null ? [] : Object.values(d.loops || {}).filter((l) => l.n !== n && (l.areas || []).includes(a)).map((l) => l.n).sort((x, y) => x - y);
+    const notes = [
+      others.length ? `${esc(name)} is also heated by ${others.length === 1 ? "loop" : "loops"} ${others.join(", ").replace(/, (\d+)$/, " and $1")}. This rule is the same on all of them.` : "",
+      room ? `${esc(name)} is in a Room Thermostat room, which decides it. This rule is used only once it is no longer in one. If Room Thermostat itself stops, the loop behaves as today: with no news for 10 min it counts as no demand and closes.` : "",
+    ].filter(Boolean);
+    return `<div class="argrid${room ? " fallback" : ""}">
+      <span class="arname">${esc(name)}${room ? `<small>if it leaves Room Thermostat</small>` : ""}</span>
+      <div class="arcell"><span class="ark">How it’s decided</span>${how}</div>
+      <div class="arcell arwhat"><span class="ark">${r.mode === "follow" ? "Follows" : r.mode === "sensor" ? "Sensor" : ""}</span>${what}</div>
+      <div class="arcell artarget"><span class="ark">Opens below</span>${target}</div>
+      ${notes.length || this._fieldErrFor(field) ? `<div class="arnotes">${notes.map((x) => `<span class="small">${x}</span>`).join("")}${ferrHtml(this._fieldErrFor(field))}</div>` : ""}
+    </div>`;
   }
 
   /** A switch's or plug's temperature of its own electronics: Home Assistant marks those diagnostic. */

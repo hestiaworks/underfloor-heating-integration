@@ -232,25 +232,20 @@ async def test_floor_margin_validated(hass, ufh, hass_ws_client):
 
 
 async def test_payload_says_what_the_floor_asks_and_why(hass, ufh, hass_ws_client):
-    runtime = rt(hass, ufh)
-    runtime.store.ask = {"levels": [{"asked": 42, "supply": 36.4, "hours": 9.0}],
-                         "decision": {"flow": 42, "state": "collecting", "chosen": None, "best": 36.4},
-                         "computed_at": 1.0, "start": 0.0}
     client = await hass_ws_client(hass)
     await client.send_json({"id": 1, "type": "underfloor_heating/subscribe"})
     assert (await client.receive_json())["success"]
     ask = (await client.receive_json())["event"]["ask"]
-    assert ask["mode"] == "auto" and ask["flow"] == 42 and ask["state"] == "collecting"
-    assert ask["levels"] == [{"asked": 42, "supply": 36.4, "hours": 9.0}]
-    assert ask["check"] is None and ask["days"] == 3 and ask["max"] == 55
+    assert ask["mode"] == "adaptive" and ask["flow"] == 46
+    ad = ask["adaptive"]
+    assert ad["want"] == 35 and ad["close"] == 0.5 and ad["low"] == 41 and ad["high"] == 55
+    assert ad["steps"][0]["kind"] == "start"
 
 
-async def test_check_start_and_stop(hass, ufh, hass_ws_client):
+async def test_the_check_command_is_gone(hass, ufh, hass_ws_client):
     client = await hass_ws_client(hass)
-    await ask(client, 1, "ask/check", start=True)
-    assert rt(hass, ufh).coordinator.ask_check["plan"] == [39, 40, 42, 44, 46]
-    await ask(client, 2, "ask/check", start=False)
-    assert rt(hass, ufh).coordinator.ask_check is None
+    await client.send_json({"id": 1, "type": "underfloor_heating/ask/check", "start": True})
+    assert (await client.receive_json())["success"] is False
 
 
 async def test_ask_chart_has_supply_return_and_asked(hass, ufh, hass_ws_client):
@@ -263,36 +258,37 @@ async def test_ask_chart_has_supply_return_and_asked(hass, ufh, hass_ws_client):
 async def test_ask_settings_validated(hass, ufh, hass_ws_client):
     client = await hass_ws_client(hass)
     cfg = await ask(client, 1, "settings/get")
-    for i, (field, bad, word) in enumerate((("ask_mode", "guess", "Automatic"), ("ask_days", 0, "days"),
-                                            ("ask_max", 38, "ceiling"), ("ask_fixed", 99, "fixed"))):
+    cases = (("ask_mode", "guess", "Adaptive"), ("ask_max", 38, "more than"), ("ask_fixed", 99, "fixed"),
+             ("ask_want", 45, "wanted"), ("ask_min", 60, "less than"), ("ask_start", 30, "start at"),
+             ("ask_step", 0, "step"), ("ask_check_s", 60, "check every"), ("ask_lower_s", 60, "try lower"),
+             ("ask_gain", 5, "must add"), ("ask_close", True, "close enough"))
+    for i, (field, bad, word) in enumerate(cases):
         broken = {**cfg, "settings": {**cfg["settings"], field: bad, **({"ask_mode": "fixed"} if field == "ask_fixed" else {})}}
         err = await fails(client, 2 + i, "settings/save", config=broken)
         assert word.lower() in err["message"].lower(), err
+        assert err["code"] == f"invalid:settings.{field}"
 
 
-async def test_changing_the_mixing_valve_starts_the_data_afresh(hass, ufh, hass_ws_client):
-    runtime = rt(hass, ufh)
-    client = await hass_ws_client(hass)
-    cfg = await ask(client, 1, "settings/get")
-    await ask(client, 2, "settings/save", config={**cfg, "settings": {**cfg["settings"], "ask_days": 5}})
-    assert not runtime.store.ask.get("since")
-    await ask(client, 3, "settings/save", config={**cfg, "settings": {**cfg["settings"], "mixing": 36,
-                                                                    "guard_warn": 41, "guard_cut": 46}})
-    assert runtime.store.ask["since"] > 0
+async def test_an_old_store_on_automatic_becomes_adaptive_from_its_own_valve():
+    from custom_components.underfloor_heating.model import Config
+    cfg = Config.from_dict({"settings": {"ask_mode": "auto", "ask_days": 3, "mixing": 32, "ask_max": 45}})
+    s = cfg.settings
+    assert (s.ask_mode, s.ask_want, s.ask_start, s.ask_min, s.ask_max) == ("adaptive", 29, 40, 35, 45)
+    assert (s.ask_close, s.ask_step, s.ask_check_s, s.ask_lower_s, s.ask_gain) == (0.5, 2, 1200, 7200, 0.3)
 
 
 async def test_stale_fixed_value_does_not_block_automatic(hass, ufh, hass_ws_client):
     client = await hass_ws_client(hass)
     cfg = await ask(client, 1, "settings/get")
-    st = {**cfg["settings"], "ask_mode": "auto", "ask_fixed": 30}
+    st = {**cfg["settings"], "ask_mode": "adaptive", "ask_fixed": 30}
     await ask(client, 2, "settings/save", config={**cfg, "settings": st})
 
 
 async def test_a_refused_save_names_the_field(hass, ufh, hass_ws_client):
     client = await hass_ws_client(hass)
     cfg = await ask(client, 1, "settings/get")
-    err = await fails(client, 2, "settings/save", config={**cfg, "settings": {**cfg["settings"], "ask_days": 12}})
-    assert err["code"] == "invalid:settings.ask_days" and err["message"] == "Use data from the last 1–10 days"
+    err = await fails(client, 2, "settings/save", config={**cfg, "settings": {**cfg["settings"], "ask_step": 12}})
+    assert err["code"] == "invalid:settings.ask_step" and err["message"] == "Step must be 0.5–10 °C"
     cfg["loops"]["3"]["relay"] = "nonsense"
     err = await fails(client, 3, "settings/save", config=cfg)
     assert err["code"] == "invalid:loops.3.relay"

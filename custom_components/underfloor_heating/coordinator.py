@@ -23,16 +23,15 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
-    async_call_later,
     async_track_state_change_event,
-    async_track_time_change,
     async_track_time_interval,
 )
 from homeassistant.util import dt as dt_util
 
 from . import diagnostics, rooms as room_logic
 from .areas import PREFIX, Built, RtRoom, build, lost_floor_sensors, sensor_demand
-from .asking import CHECK_STEP_S, SETTLE_S, any_open, check_plan, decide as work_out, flags, levels_from, numbers
+from . import asking
+from .asking import AdState, Adaptive
 from .const import (
     DOMAIN,
     FLOOR_LABEL,
@@ -46,8 +45,7 @@ from .const import (
 from .decide import Demand, Guard, Inputs, LoopState, Verdict, controllable, decide, next_guard
 from .decisions import log_decision
 from .heat import heat_kw, loop_flow, shares
-from .history import raw_series
-from .model import fixed_ask, floor_minimum
+from .model import fixed_ask
 from .pump import pump_wanted
 from .stats import DayStats, accumulate
 from .store import UfhStore
@@ -101,7 +99,8 @@ class UfhCoordinator:
         self.request_at: float | None = None
         self.request_flow: float | None = None
         self.boiler_ok_at: float | None = None  # when the boiler last took a request: Linked modules shows it
-        self.ask_check: dict[str, Any] | None = None  # Check now: plan, step, time held at this step
+        self._ad_at: float | None = None  # the last pass the floor water was counted at
+        self._ask_mode: str | None = None
         self.last_acc: float | None = None
         self.supply: float | None = None
         self.ret: float | None = None
@@ -124,10 +123,11 @@ class UfhCoordinator:
                 self.store.loops[n] = LoopState(is_open, now, "manual", is_open if relay is not None else None)
             st = self.store.loops[n]
             self.tracks[n] = ValveTrack(st.open if relay is not None else None, None, None)
+        # Adaptive starts afresh after a restart: the floor water before it says nothing about now.
+        self.store.ask = {"adaptive": asking.closed(self.ad_state()).to_dict()} if self.store.ask else {}
+        self._ask_mode = cfg.settings.ask_mode
         self._watch_entities()
         self._unsubs.append(async_track_time_interval(self.hass, self._tick, TICK))
-        self._unsubs.append(async_track_time_change(self.hass, self._ask_daily, hour=12, minute=0, second=0))
-        self._unsubs.append(async_call_later(self.hass, 30, self._ask_soon))
         await self.evaluate("start")
 
     async def async_stop(self) -> None:
@@ -153,6 +153,13 @@ class UfhCoordinator:
         self._watch.append(async_track_state_change_event(self.hass, others, self._other_changed))
 
     def config_changed(self) -> None:
+        s = self.store.config.settings
+        if s.ask_mode != self._ask_mode:
+            # A new way of deciding starts from its own beginning, not from what the other left.
+            self.store.ask["adaptive"] = asking.closed(self.ad_state()).to_dict()
+        else:
+            self.store.ask["adaptive"] = asking.settings_changed(self.ad_state(), self.adaptive()).to_dict()
+        self._ask_mode = s.ask_mode
         self._watch_entities()
         self.hass.async_create_task(self.evaluate("settings changed"))
 
@@ -660,20 +667,20 @@ class UfhCoordinator:
 
     # ---- how warm the floor asks the boiler to be (asking.py) -------------
 
+    def adaptive(self) -> Adaptive:
+        s = self.store.config.settings
+        return Adaptive(s.ask_want, s.ask_close, s.ask_start, s.ask_min, s.ask_max, s.ask_step,
+                        s.ask_check_s, s.ask_lower_s, s.ask_gain)
+
+    def ad_state(self) -> AdState:
+        return AdState.from_dict(self.store.ask.get("adaptive"))
+
     def asked_flow(self) -> float:
         s = self.store.config.settings
         if s.ask_mode == "fixed":
             return fixed_ask(s)
-        if self.ask_check is not None:
-            return self.ask_check["plan"][self.ask_check["i"]]
-        decision = self.store.ask.get("decision")
-        if decision:
-            return decision["flow"]
-        return min(max(floor_minimum(s), s.mixing + 1), s.ask_max)
-
-    @callback
-    def _ask_soon(self, _now=None) -> None:
-        self.background(self.work_out_ask(), "work out the floor request")
+        st = self.ad_state()
+        return st.flow if st.flow is not None else asking.clamp(s.ask_start, self.adaptive())
 
     @callback
     def background(self, coro, name: str) -> None:
@@ -682,9 +689,6 @@ class UfhCoordinator:
             coro.close()
             return
         self.entry.async_create_background_task(self.hass, coro, f"underfloor_heating {name}")
-
-    async def _ask_daily(self, _now) -> None:
-        await self.work_out_ask()
 
     def _ask_ids(self) -> dict[str, str]:
         cfg = self.store.config
@@ -695,10 +699,6 @@ class UfhCoordinator:
         for entry in er.async_get(self.hass).entities.values():
             if entry.platform == "ebus_boiler" and entry.unique_id.endswith("_flow_request"):
                 boilers.append(entry)
-            elif entry.platform == DOMAIN and entry.config_entry_id == self.entry.entry_id:
-                for n in cfg.loops:
-                    if entry.unique_id == f"{self.entry.entry_id}_loop_{n}_valve":
-                        ids[f"v{n}"] = entry.entity_id
         # The linked boiler's request; unlinked, the only one there is. Never a guess among several.
         link = self.store.links.get("ebus_boiler")
         if link is not None:
@@ -707,111 +707,57 @@ class UfhCoordinator:
             ids["asked"] = boilers[0].entity_id
         return ids
 
-    async def work_out_ask(self) -> None:
-        """Average the floor water per temperature the boiler was asked, and choose."""
-        if self._stopped:
-            return
-        s = self.store.config.settings
-        now = self._now()
-        start = max(now - s.ask_days * 86400, self.store.ask.get("since") or 0)
-        levels = []
-        ids = self._ask_ids()
-        if "asked" in ids:
-            try:
-                raw = await raw_series(self.hass, ids, dt_util.utc_from_timestamp(start), dt_util.utc_from_timestamp(now))
-            except Exception as err:  # the recorder may be busy or still starting
-                _LOGGER.warning("Could not read the recorder to work out the floor's request: %s", err)
-                raw = {}
-            if raw:
-                levels = levels_from(numbers(raw.get("asked", [])), numbers(raw.get("supply", [])),
-                                     any_open([raw.get(f"v{n}", []) for n in sorted(self.store.config.loops)]),
-                                     flags(raw["pump"]) if "pump" in raw else None, start, now)
-        if self._stopped:
-            return
-        old = (self.store.ask.get("decision") or {}).get("flow")
-        decision = work_out(levels, s.mixing, floor_minimum(s), s.ask_max, previous=old)
-        self.store.ask.update({"levels": [asdict(lv) for lv in levels], "decision": asdict(decision),
-                               "computed_at": now, "start": start})
-        if old != decision.flow and s.ask_mode == "auto" and self.ask_check is None:
-            log_decision(self.hass, self.store, f"Floor asks the boiler for {decision.flow:g} °C",
-                         {"worked_out": "Lowest temperature that gives the warmest floor water",
-                          "rising": "Floor water still getting warmer at the highest temperature seen",
-                          "collecting": "Not enough data yet: the starting point",
-                          "valve_limit": "The mixing valve is the limit"}[decision.state])
-        self.store.schedule_save()
-        await self.evaluate("floor request worked out")
+    def _wants_heat(self, guard: Guard) -> list[int]:
+        open_loops = [n for n, v in self.verdicts.items() if v.open]
+        return open_loops if self.heating_season and guard.state != "cut" else []
 
-    async def start_check(self) -> bool:
+    def _adapt(self, now: float, guard: Guard) -> None:
+        """Adaptive: count the floor water since the last pass, then apply the rules (asking.py)."""
         s = self.store.config.settings
-        if s.ask_mode == "fixed" or self.ask_check is not None:
-            return False
-        now = self._now()
-        plan = check_plan(self.asked_flow(), s.mixing, s.ask_max)
-        self.ask_check = {"plan": plan, "i": 0, "held": 0.0, "last": now, "started": now,
-                          "calm_from": now + SETTLE_S, "open": False, "counting": False}
-        log_decision(self.hass, self.store, "Check started",
-                     f"Asking {', '.join(f'{v:g}' for v in plan)} °C in turn, {CHECK_STEP_S // 60} min each")
-        await self.evaluate("check started")
-        return True
-
-    async def stop_check(self, finished: bool = False) -> None:
-        if self.ask_check is None:
+        if self._ask_mode is None:
+            self._ask_mode = s.ask_mode
+        prev_at, self._ad_at = self._ad_at, now
+        if s.ask_mode != "adaptive":
             return
-        self.ask_check = None
-        log_decision(self.hass, self.store, "Check finished" if finished else "Check stopped",
-                     "Working the temperature out again" if finished else "Back to the worked-out temperature")
-        if finished:
-            await self.work_out_ask()
+        a, st = self.adaptive(), self.ad_state()
+        before = st
+        open_loops = self._wants_heat(guard)
+        if not open_loops:
+            if st.flow is not None:
+                st = asking.closed(st)
         else:
-            await self.evaluate("check stopped")
+            if st.flow is None:
+                n = open_loops[0]
+                name = self.store.config.loops[n].name
+                who = f"Loop {n}" + (f" · {name}" if name and name != f"Loop {n}" else "")
+                st = asking.opened(st, a, now, f"{who} opened: started at {asking.clamp(a.start, a):g} °C")
+            else:
+                pump_ok = not s.pump_plug or self.pump_on is True
+                counting = (any(v == "open" for v in self.valves.values()) and pump_ok and self.exercise is None
+                            and self.request_at is not None and self.request_flow == st.flow)
+                if prev_at is not None:
+                    st = asking.count(st, self.supply, counting, max(prev_at, now - 120), now)
+                st = asking.check(st, a, now)
+        if st != before:
+            if st.flow is not None and st.flow != before.flow and st.steps:
+                last = st.steps[-1]
+                log_decision(self.hass, self.store, f"Floor asks the boiler for {st.flow:g} °C", last.why, now=now)
+            self.store.ask["adaptive"] = st.to_dict()
+            self.store.schedule_save()
 
-    def _advance_check(self, now: float) -> None:
-        """Count the time since the last pass the way the working-out does (asking.levels_from):
-        the floor asking this step's value, a loop open, the pump on if there is a plug, and
-        5 min after the asked value changed or a loop opened."""
-        c = self.ask_check
-        if c is None:
-            return
-        lo = max(c["last"], c["calm_from"], now - 120)
-        if c["counting"] and now > lo:
-            c["held"] += now - lo
-        c["last"] = now
-        if c["held"] >= CHECK_STEP_S:
-            c["i"] += 1
-            c["held"] = 0.0
-            c["calm_from"] = now + SETTLE_S  # the asked value changes now
-            if c["i"] >= len(c["plan"]):
-                c["i"] = len(c["plan"]) - 1
-                self.background(self.stop_check(finished=True), "finish the check")
-
-    def _check_state(self, now: float) -> None:
-        """What holds from this pass until the next: does it count towards the step?"""
-        c = self.ask_check
-        if c is None:
-            return
-        is_open = any(v == "open" for v in self.valves.values())
-        if is_open and not c["open"]:
-            c["calm_from"] = max(c["calm_from"], now + SETTLE_S)
-        c["open"] = is_open
-        pump_ok = not self.store.config.settings.pump_plug or self.pump_on is True
-        c["counting"] = (is_open and pump_ok and self.exercise is None and self.request_at is not None
-                         and self.request_flow == c["plan"][c["i"]])
-
-    def check_info(self) -> dict[str, Any] | None:
-        c = self.ask_check
-        if c is None:
-            return None
-        left = (len(c["plan"]) - c["i"]) * CHECK_STEP_S - c["held"]
-        return {"plan": c["plan"], "step": c["i"], "step_s": CHECK_STEP_S, "held": c["held"],
-                "started": c["started"], "step_ends": self._now() + CHECK_STEP_S - c["held"],
-                "ends": self._now() + left}
+    def ad_info(self) -> dict[str, Any]:
+        s = self.store.config.settings
+        a, st = self.adaptive(), self.ad_state()
+        return {"phase": st.phase, "flow": st.flow, "last": st.last, "held_since": st.held_since,
+                "blocked_until": st.blocked_until, "next_at": asking.next_at(st, a),
+                "window": round(st.sum / st.secs, 2) if st.secs else None,
+                "steps": [asdict(x) for x in st.steps], "want": s.ask_want, "close": s.ask_close,
+                "low": s.ask_min, "high": s.ask_max, "step": s.ask_step, "check_s": s.ask_check_s,
+                "lower_s": s.ask_lower_s, "gain": s.ask_gain}
 
     async def _floor_minimum(self, now: float, guard: Guard) -> None:
-        self._advance_check(now)
-        try:
-            await self._ask_boiler(now, guard)
-        finally:
-            self._check_state(now)
+        self._adapt(now, guard)
+        await self._ask_boiler(now, guard)
 
     async def _ask_boiler(self, now: float, guard: Guard) -> None:
         store = self.store
@@ -825,8 +771,6 @@ class UfhCoordinator:
             if self.request_at is None or now - self.request_at >= RENEW_S - 1 or flow != self.request_flow:
                 k = len(open_loops)
                 reason = f"{k} {'loop' if k == 1 else 'loops'} open"
-                if self.ask_check is not None:
-                    reason += f" · check step {self.ask_check['i'] + 1} of {len(self.ask_check['plan'])}"
                 await self._call("request_heat", {
                     "source": FLOOR_SOURCE, "kind": "fixed", "flow": flow,
                     "label": FLOOR_LABEL, "reason": reason, "ttl": REQUEST_TTL})

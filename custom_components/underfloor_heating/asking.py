@@ -1,148 +1,187 @@
-"""How warm the floor asks the boiler to be, worked out from what already happened.
+"""How warm the floor asks the boiler to be: Adaptive, watching the floor water.
 
-Pure: no Home Assistant. For every temperature the boiler was asked, the floor water
-(the manifold supply) is averaged over the time a loop was open and the pump ran,
-after a short settling time. The floor then asks the lowest temperature that still
-gives (nearly) the warmest floor water. See the hub design 2026-11-29-floor-request.
+Pure: no Home Assistant. The floor water (the manifold supply, after the mixing valve) is
+averaged between checks, counting only while a loop is open and the pump runs, after a
+short settling time. Each check applies five plain rules (the same sentences the Settings
+page shows): step up while the floor water is short of wanted, take a step back when it
+did not help (the mixing valve is the limit), hold inside the band and now and then try
+one step lower, and step down at once when it is above the band.
+See the hub design 2026-12-05-floor-water-adaptive.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any
 
 SETTLE_S = 300  # after the asked value changes or a loop opens
-MIN_HOURS = 1 / 3  # a temperature counts with at least 20 min of data
-TOLERANCE = 0.5  # within this of the warmest floor water is "as warm"
-RISING = 0.3  # the top gave at least this much more than the one below: still rising
-VALVE_GAP = 3.0  # warmest floor water this far under the mixing setting: the valve is the limit
-CHECK_STEP_S = 1800
-
-Series = list[tuple[float, object]]
+MIN_SHARE = 0.5  # a check needs at least half of its time counted, or it waits
+KEEP_STEPS = 40
 
 
 @dataclass(frozen=True)
-class Level:
-    asked: int
-    supply: float
-    hours: float
+class Adaptive:
+    want: float
+    close: float
+    start: float
+    low: float
+    high: float
+    step: float
+    check_s: float
+    lower_s: float
+    gain: float
 
 
 @dataclass(frozen=True)
-class Decision:
+class Step:
+    t: float
     flow: float
-    state: str  # worked_out | rising | collecting | valve_limit
-    chosen: int | None
-    best: float | None
+    kind: str  # start | up | down | back | hold | limit | ceiling | lowest
+    why: str
 
 
-def _at(points: Series, t: float, i: int) -> tuple[object, int]:
-    """The value at time t, walking forward from index i (points sorted by time)."""
-    value = points[i - 1][1] if i else None
-    while i < len(points) and points[i][0] <= t:
-        value = points[i][1]
-        i += 1
-    return value, i
+@dataclass(frozen=True)
+class AdState:
+    flow: float | None = None  # what is asked; None until the first loop opens
+    phase: str = "idle"  # idle | settling | rising | holding | lower | valve_limit | ceiling
+    last_check: float | None = None  # the window runs from here
+    calm_from: float = 0.0  # time before this does not count
+    sum: float = 0.0  # supply × seconds counted in this window
+    secs: float = 0.0
+    last: float | None = None  # the floor water at the last check
+    before: float | None = None  # the floor water just before the last step up
+    stepped: str | None = None  # up | down | None: the last step, still to be judged
+    held_since: float | None = None
+    blocked_until: float | None = None  # valve limit: no step up before this
+    steps: tuple[Step, ...] = field(default_factory=tuple)
 
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["steps"] = [asdict(s) for s in self.steps]
+        return d
 
-def levels_from(asked: Series, supply: Series, open_: Series, pump: Series | None,
-                start: float, end: float, settle_s: float = SETTLE_S) -> list[Level]:
-    """Time-weighted floor water per asked temperature, between start and end."""
-    names = {"asked": asked, "supply": supply, "open": open_}
-    if pump is not None:
-        names["pump"] = pump
-    cuts = sorted({start, end, *(t for pts in names.values() for t, _ in pts if start < t < end)})
-    idx = {k: 0 for k in names}
-    cur: dict[str, object] = {}
-    sums: dict[int, list[float]] = {}
-    last_asked = None
-    calm_from = start  # settling ends here
-    was_open = False
-    for i, t in enumerate(cuts[:-1]):
-        t_next = cuts[i + 1]
-        for k, pts in names.items():
-            while idx[k] < len(pts) and pts[idx[k]][0] <= t:
-                cur[k] = pts[idx[k]][1]
-                if k == "asked" and pts[idx[k]][1] is not None and pts[idx[k]][0] >= start:
-                    a = round(float(pts[idx[k]][1]))
-                    if a != last_asked:
-                        calm_from = max(calm_from, pts[idx[k]][0] + settle_s)
-                idx[k] += 1
-        a = cur.get("asked")
-        if a is not None:
-            last_asked = round(float(a))
-        is_open = cur.get("open") is True
-        if is_open and not was_open:
-            calm_from = max(calm_from, t + settle_s)
-        was_open = is_open
-        sup = cur.get("supply")
-        if a is None or sup is None or not is_open or ("pump" in names and cur.get("pump") is not True):
-            continue
-        lo = max(t, calm_from)
-        if t_next <= lo:
-            continue
-        acc = sums.setdefault(round(float(a)), [0.0, 0.0])
-        acc[0] += float(sup) * (t_next - lo)
-        acc[1] += t_next - lo
-    return [Level(k, round(v[0] / v[1], 2), round(v[1] / 3600, 2)) for k, v in sorted(sums.items()) if v[1] > 0]
-
-
-def numbers(points: list[tuple[float, str]]) -> Series:
-    out: Series = []
-    for t, state in points:
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> AdState:
+        if not isinstance(d, dict):
+            return cls()
+        known = {k: v for k, v in d.items() if k in cls.__dataclass_fields__ and k != "steps"}
+        steps = tuple(Step(**s) for s in d.get("steps") or [] if isinstance(s, dict) and set(s) == {"t", "flow", "kind", "why"})
         try:
-            v = float(state)
-        except (TypeError, ValueError):
-            v = None
-        out.append((t, v if v is None or v == v else None))
-    return out
+            return cls(**known, steps=steps)
+        except TypeError:
+            return cls()
 
 
-def flags(points: list[tuple[float, str]], on: tuple[str, ...] = ("on",)) -> Series:
-    return [(t, None if state in ("unknown", "unavailable", "") else state in on) for t, state in points]
+def _g(v: float) -> str:
+    return f"{v:g}"
 
 
-def any_open(valves: list[list[tuple[float, str]]]) -> Series:
-    """One series: True while any loop valve reports open."""
-    now: dict[int, bool] = {}
-    out: Series = []
-    for t, k, state in sorted((t, k, s) for k, pts in enumerate(valves) for t, s in pts):
-        now[k] = state == "open"
-        value = any(now.values())
-        if not out or out[-1][1] != value:
-            out.append((t, value))
-    return out
+def _log(st: AdState, now: float, kind: str, why: str) -> tuple[Step, ...]:
+    return (st.steps + (Step(now, st.flow if st.flow is not None else 0, kind, why),))[-KEEP_STEPS:]
 
 
-RISING_STEP = 2  # while still rising, go at most this far above the one below
+def clamp(v: float, a: Adaptive) -> float:
+    return min(max(v, a.low), a.high)
 
 
-def decide(levels: list[Level], mixing: float, start: float, ceiling: float,
-           min_hours: float = MIN_HOURS, previous: float | None = None) -> Decision:
-    """previous: the last decision, kept while there is too little to compare. The floor's own
-    request crowds out lower temperatures, so they age out of the window; going back to the
-    starting point then would bring the cold floor back."""
-    floor = mixing + 1
-
-    def clamp(v: float) -> float:
-        return min(max(v, floor), ceiling)
-
-    seen = [lv for lv in levels if lv.hours >= min_hours]
-    if len(seen) < 2:
-        keep = previous if previous is not None else start
-        return Decision(clamp(keep), "collecting", None, max((lv.supply for lv in seen), default=None))
-    best = max(lv.supply for lv in seen)
-    top, below = seen[-1], seen[-2]
-    if top.supply - below.supply >= RISING:
-        # A gap (radiators ran the boiler much hotter) says nothing about what lies between: step up.
-        chosen, state = min(top.asked, below.asked + RISING_STEP), "rising"
-    else:
-        chosen, state = min(lv.asked for lv in seen if lv.supply >= best - TOLERANCE), "worked_out"
-    if best < mixing - VALVE_GAP:
-        state = "valve_limit"
-    return Decision(clamp(chosen), state, chosen, best)
+def opened(st: AdState, a: Adaptive, now: float, why: str) -> AdState:
+    """The first loop opened: start at the starting point."""
+    st = replace(st, flow=clamp(a.start, a), phase="settling", last_check=now, calm_from=now + SETTLE_S,
+                 sum=0.0, secs=0.0, before=None, stepped=None, held_since=None, blocked_until=None)
+    return replace(st, steps=_log(st, now, "start", why))
 
 
-def check_plan(current: float, mixing: float, ceiling: float) -> list[int]:
-    """Five temperatures around the current request, kept between the valve + 1 and the ceiling."""
-    lo, hi = mixing + 1, ceiling
-    return sorted({round(min(max(current + d, lo), hi)) for d in (-4, -2, 0, 2, 4)})
+def closed(st: AdState) -> AdState:
+    """Every loop closed: nothing is asked; the next opening starts again."""
+    return replace(st, flow=None, phase="idle", last_check=None, sum=0.0, secs=0.0, stepped=None, held_since=None)
+
+
+def count(st: AdState, supply: float | None, counting: bool, t0: float, t1: float) -> AdState:
+    """Add the floor water between t0 and t1 to the window, when it counts."""
+    lo = max(t0, st.calm_from)
+    if not counting or supply is None or t1 <= lo:
+        return st
+    return replace(st, sum=st.sum + supply * (t1 - lo), secs=st.secs + (t1 - lo))
+
+
+def _changed(st: AdState, now: float, flow: float, **kw) -> AdState:
+    return replace(st, flow=flow, calm_from=now + SETTLE_S, **kw)
+
+
+def check(st: AdState, a: Adaptive, now: float) -> AdState:
+    """Every check_s: apply the rules to the floor water averaged since the last check."""
+    if st.flow is None or st.last_check is None or now - st.last_check < a.check_s:
+        return st
+    if st.secs < a.check_s * MIN_SHARE:
+        # Too little counted (loops shut, pump off, settling): wait for a fuller window.
+        return st
+    avg = round(st.sum / st.secs, 2)
+    lo, hi = round(a.want - a.close, 2), round(a.want + a.close, 2)
+    st = replace(st, last_check=now, sum=0.0, secs=0.0, last=avg)
+    flow = st.flow
+    w = f"Floor water {avg:.1f} °C"
+
+    if avg < lo:
+        if st.stepped == "up" and st.before is not None and avg - st.before < a.gain:
+            back = clamp(flow - a.step, a)
+            st = _changed(st, now, back, phase="valve_limit", stepped=None, held_since=None,
+                          blocked_until=now + a.lower_s)
+            return replace(st, steps=_log(st, now, "limit",
+                f"The step to {_g(flow)} °C warmed the floor water by only {avg - st.before:.1f} °C: "
+                f"the mixing valve is the limit · back to {_g(back)} °C"))
+        if st.stepped == "down":
+            up = clamp(flow + a.step, a)
+            st = _changed(st, now, up, phase="holding", stepped=None, held_since=now, before=None)
+            return replace(st, steps=_log(st, now, "back",
+                f"{w}, below {_g(lo)}: {_g(flow)} was too little · back to {_g(up)}, holding {_dur(a.lower_s)}"))
+        if st.blocked_until is not None and now < st.blocked_until:
+            return replace(st, phase="valve_limit")
+        if flow >= a.high:
+            if st.phase != "ceiling":
+                st = replace(st, phase="ceiling", stepped=None)
+                return replace(st, steps=_log(st, now, "ceiling",
+                    f"{w}, below {_g(lo)}, but {_g(flow)} °C is the most it may ask"))
+            return st
+        up = min(flow + a.step, a.high)
+        st = _changed(st, now, up, phase="rising", stepped="up", before=avg, held_since=None, blocked_until=None)
+        return replace(st, steps=_log(st, now, "up", f"{w}, below {_g(lo)}"))
+
+    if avg > hi:
+        if flow <= a.low:
+            if st.phase != "lowest":
+                st = replace(st, phase="lowest", stepped=None)
+                return replace(st, steps=_log(st, now, "lowest",
+                    f"{w}, above {_g(hi)}, but {_g(flow)} °C is the least it may ask"))
+            return st
+        down = max(flow - a.step, a.low)
+        st = _changed(st, now, down, phase="holding", stepped=None, held_since=None, before=None)
+        return replace(st, steps=_log(st, now, "down", f"{w}, above {_g(hi)}"))
+
+    # Inside the band.
+    st = replace(st, stepped=None if st.stepped == "up" else st.stepped, blocked_until=None)
+    if st.held_since is None or st.phase not in ("holding",):
+        st = replace(st, phase="holding", held_since=now if st.held_since is None else st.held_since)
+        st = replace(st, steps=_log(st, now, "hold", f"{w}, within {_g(lo)}–{_g(hi)}"))
+    if now - st.held_since >= a.lower_s and flow > a.low:
+        down = max(flow - a.step, a.low)
+        st = _changed(st, now, down, phase="lower", stepped="down", held_since=None, before=None)
+        return replace(st, steps=_log(st, now, "down", f"Held {_dur(a.lower_s)} at {_g(flow)} · trying lower"))
+    if st.stepped == "down":
+        st = replace(st, stepped=None)  # the lower value held: keep it
+    return st
+
+
+def settings_changed(st: AdState, a: Adaptive) -> AdState:
+    """New limits: keep the asked value inside them."""
+    if st.flow is None:
+        return st
+    return replace(st, flow=clamp(st.flow, a))
+
+
+def next_at(st: AdState, a: Adaptive) -> float | None:
+    return None if st.last_check is None else st.last_check + a.check_s
+
+
+def _dur(s: float) -> str:
+    m = round(s / 60)
+    return f"{m // 60:g} h" if m >= 60 and m % 60 == 0 else f"{m} min"

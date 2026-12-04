@@ -24,6 +24,10 @@ PUMP_SPEED = 2
 
 MIXING = 38
 FLOOR_MARGIN = 4
+# Adaptive floor request, counted from the mixing valve's setting (its knob reads high):
+ASK_WANT_UNDER = 3  # floor water wanted
+ASK_START_OVER = 8  # first ask
+ASK_MIN_OVER = 3  # never ask less
 GUARD_WARN_MARGIN = 5
 GUARD_CUT_MARGIN = 10
 GUARD_RECOVER_S = 600

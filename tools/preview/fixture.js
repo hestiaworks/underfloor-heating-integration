@@ -26,10 +26,14 @@
     setup: { finished: [1, 2] }, settings: { actuator_s: 180 }, isolated: null, calibrated: true,
   };
   const config = {
-    loops: Object.fromEntries(data.loops.map((l) => [String(l.n), { n: l.n, name: l.name, relay: l.relay, valve_type: "no", rooms: l.rooms.map((r) => r.id) }])),
+    loops: Object.fromEntries(data.loops.map((l) => [String(l.n), { n: l.n, name: l.name, relay: l.relay, valve_type: "no", rooms: l.rooms.map((r) => r.id),
+      areas: { 1: ["living_room"], 2: ["living_room"], 3: ["living_room"], 4: ["laundry", "toilet", "hallway"], 5: [], 6: ["bathroom"] }[l.n] }])),
+    area_rules: { bathroom: { mode: "sensor", sensor: "sensor.bathroom_inside_switch_device_temperature", target: 21 },
+      laundry: { mode: "sensor", sensor: "sensor.boiler_outlet_device_temperature", target: 21 },
+      toilet: { mode: "follow", follow_area: "hallway" }, hallway: { mode: "sensor", sensor: "sensor.entryway_door_switch_device_temperature", target: 21 } },
     rooms: { living_room: { id: "living_room", name: "Living room", source: "rt", sensor: null, floor_sensor: null, surface_max: 27, order: [2, 1, 3, 4], most_open: 2, window_sensor: "binary_sensor.living_room_window" } },
     shared: {},
-    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, flow_one: {}, flow_all: {}, cal_loop: 1, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, floor_margin: 4, ask_mode: "auto", ask_fixed: null, ask_days: 3, ask_max: 55, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
+    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, flow_one: {}, flow_all: {}, cal_loop: 1, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, floor_margin: 4, ask_mode: "adaptive", ask_fixed: null, ask_want: 29, ask_close: 0.5, ask_start: 40, ask_min: 35, ask_max: 45, ask_step: 2, ask_check_s: 1200, ask_lower_s: 7200, ask_gain: 0.3, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
     supply: "sensor.under_floor_heating_temperature_supply", ret: "sensor.under_floor_heating_temperature_return",
   };
   // History for whatever range is asked: loops 1 and 6 open most days, the pump with them; with a
@@ -92,14 +96,17 @@
   };
   data.isolated = 1; data.isolated_since = now - 360;
   data.rooms = data.rooms.concat([{ id: "entryway", name: "Entryway", source: "local", sensor: null }, { id: "toilet", name: "Toilet", source: "local", sensor: "sensor.hall_temperature", temperature: 19.8 }]);
-  // How warm the floor asks the boiler: four temperatures seen, 42 chosen.
-  const lv = [{ asked: 40, supply: 35.2, hours: 3 }, { asked: 42, supply: 36.4, hours: 9 }, { asked: 44, supply: 36.6, hours: 4 }, { asked: 46, supply: 36.7, hours: 2.5 }];
-  data.ask = { mode: "auto", flow: 42, state: "worked_out", worked: "worked_out", chosen: 42, best: 36.7, levels: lv, computed_at: now - 3 * 3600,
-    start: now - 3 * 86400, since: null, days: 3, max: 55, fixed: 42, starting: 42, mixing: 38, check: null };
-  const askAt = (t) => { const h = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60; return h >= 6.5 && h < 8 ? 46 : h >= 17 && h < 22 ? 44 : 42; };
+  // Boiler temperature for the floor: Adaptive, holding 40 °C with the floor water inside the band.
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0); const at = (h, m) => d0.getTime() / 1000 + h * 3600 + m * 60;
+  const steps = [[at(0, 5), 40, "start", "Loop 6 · Window side opened: started at 40 °C"], [at(0, 30), 40, "hold", "Floor water 29.0 °C, within 28.5–29.5"],
+    [at(2, 30), 38, "down", "Held 2 h at 40 · trying lower"], [at(2, 55), 40, "back", "Floor water 27.9 °C, below 28.5: 38 was too little · back to 40, holding 2 h"],
+    [at(3, 15), 40, "hold", "Floor water 29.1 °C, within 28.5–29.5"]].filter((x) => x[0] < now).map(([t, flow, kind, why]) => ({ t, flow, kind, why }));
+  data.ask = { mode: "adaptive", flow: 40, fixed: 42, mixing: 38, adaptive: { phase: "holding", flow: 40, last: 29.3, held_since: now - 40 * 60, blocked_until: null,
+    next_at: now + 9 * 60, window: 29.2, steps, want: 29, close: 0.5, low: 35, high: 45, step: 2, check_s: 1200, lower_s: 7200, gain: 0.3 } };
+  const askAt = (t) => { const h = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60; return h >= 2.5 && h < 2.95 ? 38 : 40; };
   const askPts = (start, end, step, cool) => {
     const out = [];
-    for (let t = start + step * 60; t < end + step * 60; t += step * 60) { t = Math.min(t, end); const a = askAt(t) - (cool ? 2 : 0), i = t / 60; const sup = Math.min(36.7, 30.6 + (a - 32) * 0.58) - 0.6 + 0.5 * Math.sin(i * 1.9) + 0.25 * Math.sin(i * 0.37); out.push({ t, sup: Math.round(sup * 10) / 10, ret: Math.round((sup - 4.6) * 10) / 10, ask: a, pump: false }); }
+    for (let t = start + step * 60; t < end + step * 60; t += step * 60) { t = Math.min(t, end); const a = askAt(t) - (cool ? 2 : 0), i = t / 60; const sup = 29.1 + (a - 40) * 0.5 + 0.5 * Math.sin(i * 1.9) + 0.25 * Math.sin(i * 0.37); out.push({ t, sup: Math.round(sup * 10) / 10, ret: Math.round((sup - 3.2) * 10) / 10, ask: a, pump: false }); }
     return out;
   };
   const askChart = (msg) => {
@@ -143,7 +150,13 @@
     }
     return out;
   };
-  window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config, "underfloor_heating/history": history,
+  const areaInfo = { rt_update: false, suggested: null, areas: [
+    { id: "bathroom", name: "Bathroom", room: null, sensors: ["sensor.bathroom_inside_switch_device_temperature"] },
+    { id: "hallway", name: "Entryway", room: null, sensors: ["sensor.entryway_door_switch_device_temperature"] },
+    { id: "living_room", name: "Living Room", room: { id: "living_room", name: "Living room" }, sensors: ["sensor.living_room_ac_temperature"] },
+    { id: "toilet", name: "Toilet", room: null, sensors: ["sensor.toilet_inside_switch_device_temperature"] },
+    { id: "laundry", name: "Utility Room", room: null, sensors: ["sensor.boiler_outlet_device_temperature"] }] };
+  window.PREVIEW_ANSWERS = { "underfloor_heating/settings/get": config, "underfloor_heating/areas": areaInfo, "underfloor_heating/history": history,
     "underfloor_heating/chart": chart, "underfloor_heating/ask/chart": askChart };
   Object.assign(window.PREVIEW_ANSWERS, linksPreview("underfloor_heating", "0.5.4", [["room_thermostat", "0.24.4", "0.24.0", { at: 8, count: 4 }],
     ["ebus_boiler", "0.1.21", "0.1.0", { at: 20, flow: 42 }]], [["underfloor_heating/link", (m) => m.domain]], "underfloor_heating/unlink"));
@@ -156,9 +169,17 @@
     st("sensor.hall_temperature", "Hall temperature", { device_class: "temperature" }, "19.8"),
     st("binary_sensor.living_room_window", "Living room window", { device_class: "window" }),
     st("binary_sensor.front_door", "Front door", { device_class: "door" }, "on"),
+    st("sensor.living_room_ac_temperature", "Living Room AC Temperature", { device_class: "temperature", unit_of_measurement: "°C" }, "22"),
+    st("sensor.boiler_outlet_device_temperature", "Boiler Outlet Температура", { device_class: "temperature", unit_of_measurement: "°C" }, "33"),
+    st("sensor.toilet_inside_switch_device_temperature", "Toilet Inside Switch Температура", { device_class: "temperature", unit_of_measurement: "°C" }, "23"),
+    st("sensor.entryway_door_switch_device_temperature", "Entryway Door Switch Температура", { device_class: "temperature", unit_of_measurement: "°C" }, "20"),
+    st("sensor.bathroom_inside_switch_device_temperature", "Bathroom Inside Switch Температура", { device_class: "temperature", unit_of_measurement: "°C" }, "24"),
   ]);
+  const entities = Object.fromEntries(["boiler_outlet", "toilet_inside_switch", "entryway_door_switch", "bathroom_inside_switch"]
+    .map((k) => [`sensor.${k}_device_temperature`, { entity_id: `sensor.${k}_device_temperature`, entity_category: "diagnostic" }]));
   window.PREVIEW_HASS = {
-    states,
+    states, entities,
+    areas: Object.fromEntries(areaInfo.areas.map((a) => [a.id, { area_id: a.id, name: a.name }])),
     connection: { subscribeMessage: async (cb) => { window.__push = (patch) => cb({ ...data, ...(patch || {}) }); setTimeout(() => cb(data), 0); return () => {}; } },
     config: { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
     callWS: async (msg) => { const a = window.PREVIEW_ANSWERS?.[msg.type]; return typeof a === "function" ? a(msg) : a ?? {}; },

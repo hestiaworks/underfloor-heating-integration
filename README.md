@@ -25,9 +25,13 @@ manifold now, its history and its settings.
 - **Supply guard.** In case the mixing valve fails: a warning above the
   mixing valve + 5 °C, and every loop closes above + 10 °C until the supply has
   stayed under the warning for 10 minutes.
-- **Floor minimum.** While a loop is open, the linked boiler
+- **Boiler temperature for the floor.** While a loop is open, the linked boiler
   ([Boiler (eBUS)](https://github.com/hestiaworks/ebus-boiler-integration))
-  never sends less than the mixing valve + 4 °C.
+  is asked for warm enough water. *Adaptive* watches the floor water after the
+  mixing valve and asks the least that keeps it at the temperature you want:
+  a step up while it falls short, a step back when a step does not help (the
+  mixing valve is then the limit), and now and then a step lower while it holds.
+  Every step and its reason is listed on Now. *Fixed* always asks one value.
 - **Pump.** With a plug chosen, the pump starts a few minutes after the first
   valve opens and stops after the last closes. Once a week out of the heating
   season every valve and the pump are exercised.

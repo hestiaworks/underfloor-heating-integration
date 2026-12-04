@@ -18,6 +18,9 @@ from .const import (
     DEFAULT_SUPPLY,
     DEFAULT_VALVE_TYPE,
     EXERCISE,
+    ASK_MIN_OVER,
+    ASK_START_OVER,
+    ASK_WANT_UNDER,
     FLOOR_MARGIN,
     GUARD_CUT_MARGIN,
     GUARD_WARN_MARGIN,
@@ -93,10 +96,17 @@ class Settings:
     mixing: float = MIXING
     floor_margin: float = FLOOR_MARGIN  # the starting point: mixing + this, until there is data
     # How warm the floor asks the boiler to be (see asking.py):
-    ask_mode: str = "auto"  # "auto": worked out from recorded data; "fixed": ask_fixed
+    ask_mode: str = "adaptive"  # "adaptive": keeps the floor water at ask_want; "fixed": ask_fixed
     ask_fixed: float | None = None  # None = mixing + floor_margin
-    ask_days: int = 3
+    ask_want: float = MIXING - ASK_WANT_UNDER  # the floor water wanted
+    ask_close: float = 0.5
+    ask_start: float = MIXING + ASK_START_OVER
+    ask_min: float = MIXING + ASK_MIN_OVER
     ask_max: float = 55
+    ask_step: float = 2
+    ask_check_s: float = 1200
+    ask_lower_s: float = 7200
+    ask_gain: float = 0.3
     guard_warn: float = MIXING + GUARD_WARN_MARGIN
     guard_cut: float = MIXING + GUARD_CUT_MARGIN
     add_below: float = ADD_BELOW
@@ -148,9 +158,23 @@ class Config:
         rules = {str(a): dict(r) for a, r in (d.get("area_rules") or {}).items() if isinstance(r, dict)}
         return cls(
             loops=loops, rooms=rooms, shared=shared, area_rules=rules, area_settings=area_settings,
-            settings=_build(Settings, d.get("settings") or {}),
+            settings=_settings(d.get("settings") or {}),
             supply=d.get("supply", base.supply), ret=d.get("ret", base.ret),
         )
+
+
+def _settings(raw: dict[str, Any]) -> Settings:
+    """Older stores: "auto" (worked out from history) became Adaptive; the new numbers are
+    counted from the house's own mixing valve, not the defaults'."""
+    raw = dict(raw)
+    if raw.get("ask_mode") == "auto":
+        raw["ask_mode"] = "adaptive"
+    mixing = raw.get("mixing", MIXING)
+    if isinstance(mixing, (int, float)) and not isinstance(mixing, bool):
+        raw.setdefault("ask_want", mixing - ASK_WANT_UNDER)
+        raw.setdefault("ask_start", mixing + ASK_START_OVER)
+        raw.setdefault("ask_min", mixing + ASK_MIN_OVER)
+    return _build(Settings, raw)
 
 
 def _build(kind, raw: dict[str, Any]):
