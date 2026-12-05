@@ -19,7 +19,7 @@ async def link(hass, domain, version):
 
 async def test_link_answers_with_own_entry(hass, ufh):
     reply = await link(hass, "ebus_boiler", "0.1.6")
-    assert reply == {"entry_id": ufh.entry_id, "version": "0.5.7"}
+    assert reply == {"entry_id": ufh.entry_id, "version": "0.5.8"}
     assert runtime(hass, ufh).store.links["ebus_boiler"].version == "0.1.6"
 
 
