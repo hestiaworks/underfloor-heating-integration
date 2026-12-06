@@ -1,6 +1,15 @@
 """Adaptive: the five rules the Settings page spells out, on the floor water alone."""
 
-from custom_components.underfloor_heating.asking import SETTLE_S, Adaptive, AdState, check, closed, count, opened
+from custom_components.underfloor_heating.asking import (
+    SETTLE_S,
+    Adaptive,
+    AdState,
+    check,
+    closed,
+    count,
+    loops_changed,
+    opened,
+)
 
 A = Adaptive(want=29, close=0.5, start=40, low=35, high=45, step=2, check_s=1200, lower_s=7200, gain=0.3)
 T0 = 1_000_000.0
@@ -45,12 +54,55 @@ def test_rule3_a_step_that_did_not_help_is_taken_back_and_blocks_stepping_up():
     st, t = run(st, 27.7, 25, t)  # +0.1: the valve is the limit
     assert st.flow == 40 and st.phase == "valve_limit"
     assert st.steps[-1].kind == "limit" and "mixing valve" in st.steps[-1].why
-    st, t = run(st, 27.7, 60, t)
-    assert st.flow == 40  # blocked for lower_s
-    st, t = run(st, 27.7, 7200 / 60, t)
+    limit_t = st.steps[-1].t
+    st, t = run(st, 27.7, (limit_t + 2 * 20 * 60 - 60 - t) / 60, t)
+    assert st.flow == 40 and st.phase == "valve_limit"  # blocked for two checks
+    st, t = run(st, 27.7, 1, t)
+    assert st.flow == 42  # tried again after two checks (40 min)
+    st, t = run(st, 27.7, 25, t)
     kinds = [s.kind for s in st.steps]
-    assert kinds.count("up") == 2 and kinds.count("limit") == 2  # tried again after 2 h, and again no use
+    assert kinds.count("up") == 2 and kinds.count("limit") == 2  # tried again after two checks, and again no use
     assert st.flow == 40
+
+
+def limited() -> tuple[AdState, float]:
+    st, t = started()
+    st, t = run(st, 27.6, 25, t)
+    st, t = run(st, 27.7, 25, t)
+    assert st.phase == "valve_limit" and st.limit_at == 27.7
+    return st, t
+
+
+def test_more_loops_opening_lifts_the_valve_limit_at_the_next_check():
+    st, t = limited()
+    st = loops_changed(st, t, (1, 2, 6), "Loops 1, 2 opened")
+    assert st.phase == "changed" and st.blocked_until is None
+    assert st.steps[-1].kind == "changed" and "Loops 1, 2 opened" in st.steps[-1].why
+    st, t = run(st, 25.7, 20, t)
+    assert st.flow == 42 and st.phase == "rising"
+
+
+def test_floor_water_falling_well_below_the_valve_limit_lifts_it():
+    st, t = limited()
+    st, t = run(st, 26.9, 20, t)  # 0.8 below what the valve held
+    assert st.flow == 42 and st.phase == "rising"
+    assert "well below the 27.7" in st.steps[-1].why
+
+
+def test_floor_water_near_the_valve_limit_keeps_it():
+    st, t = limited()
+    st, t = run(st, 27.4, 20, t)  # within close of what the valve held
+    assert st.flow == 40 and st.phase == "valve_limit"
+
+
+def test_loops_opening_after_a_step_up_do_not_count_against_that_step():
+    st, t = started()
+    st, t = run(st, 28.2, 25, t)
+    assert st.flow == 42 and st.stepped == "up"
+    st = loops_changed(st, t, (1, 2, 6))
+    assert st.stepped is None and st.phase == "rising"  # no limit was in force: nothing logged
+    st, t = run(st, 28.3, 20, t)  # cold loops held the floor water down; that is no valve limit
+    assert st.phase != "valve_limit" and st.flow == 44
 
 
 def test_rule2_keeps_stepping_while_each_step_helps_and_stops_at_the_ceiling():

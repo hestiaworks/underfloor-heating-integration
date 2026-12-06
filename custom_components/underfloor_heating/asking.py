@@ -17,6 +17,7 @@ from typing import Any
 SETTLE_S = 300  # after the asked value changes or a loop opens
 MIN_SHARE = 0.5  # a check needs at least half of its time counted, or it waits
 KEEP_STEPS = 40
+LIMIT_CHECKS = 2  # valve limit: no step up for this many checks, unless the loops or the floor water change
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,7 @@ class Step:
 @dataclass(frozen=True)
 class AdState:
     flow: float | None = None  # what is asked; None until the first loop opens
-    phase: str = "idle"  # idle | settling | rising | holding | lower | valve_limit | ceiling
+    phase: str = "idle"  # idle | settling | rising | holding | lower | valve_limit | changed | ceiling
     last_check: float | None = None  # the window runs from here
     calm_from: float = 0.0  # time before this does not count
     sum: float = 0.0  # supply × seconds counted in this window
@@ -53,6 +54,8 @@ class AdState:
     stepped: str | None = None  # up | down | None: the last step, still to be judged
     held_since: float | None = None
     blocked_until: float | None = None  # valve limit: no step up before this
+    limit_at: float | None = None  # the floor water when the valve limit was judged
+    loops: tuple[int, ...] = ()  # the loops open at the last pass
     steps: tuple[Step, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
@@ -65,6 +68,8 @@ class AdState:
         if not isinstance(d, dict):
             return cls()
         known = {k: v for k, v in d.items() if k in cls.__dataclass_fields__ and k != "steps"}
+        if isinstance(known.get("loops"), list):
+            known["loops"] = tuple(known["loops"])
         steps = tuple(Step(**s) for s in d.get("steps") or [] if isinstance(s, dict) and set(s) == {"t", "flow", "kind", "why"})
         try:
             return cls(**known, steps=steps)
@@ -84,16 +89,35 @@ def clamp(v: float, a: Adaptive) -> float:
     return min(max(v, a.low), a.high)
 
 
-def opened(st: AdState, a: Adaptive, now: float, why: str) -> AdState:
+def opened(st: AdState, a: Adaptive, now: float, why: str, loops: tuple[int, ...] = ()) -> AdState:
     """The first loop opened: start at the starting point."""
     st = replace(st, flow=clamp(a.start, a), phase="settling", last_check=now, calm_from=now + SETTLE_S,
-                 sum=0.0, secs=0.0, before=None, stepped=None, held_since=None, blocked_until=None)
+                 sum=0.0, secs=0.0, before=None, stepped=None, held_since=None, blocked_until=None,
+                 limit_at=None, loops=tuple(loops))
     return replace(st, steps=_log(st, now, "start", why))
 
 
 def closed(st: AdState) -> AdState:
     """Every loop closed: nothing is asked; the next opening starts again."""
-    return replace(st, flow=None, phase="idle", last_check=None, sum=0.0, secs=0.0, stepped=None, held_since=None)
+    return replace(st, flow=None, phase="idle", last_check=None, sum=0.0, secs=0.0, stepped=None, held_since=None,
+                   blocked_until=None, limit_at=None, loops=())
+
+
+def loops_changed(st: AdState, now: float, loops: tuple[int, ...], why: str = "The open loops changed") -> AdState:
+    """Loops opened or closed while others stayed open: the floor needs a different amount of heat.
+
+    A step still being judged is not judged (the change, not the boiler, moved the floor water),
+    a valve limit judged before is forgotten, and the next few minutes of mixing are not counted.
+    The window itself carries on, so loops that come and go often never stall the checks.
+    """
+    limited = st.phase == "valve_limit"
+    st = replace(st, loops=tuple(loops), calm_from=max(st.calm_from, now + SETTLE_S),
+                 stepped=None if st.stepped == "up" else st.stepped, before=None,
+                 blocked_until=None, limit_at=None)
+    if limited:
+        st = replace(st, phase="changed")
+        st = replace(st, steps=_log(st, now, "changed", f"{why}: the valve limit no longer applies"))
+    return st
 
 
 def count(st: AdState, supply: float | None, counting: bool, t0: float, t1: float) -> AdState:
@@ -125,7 +149,7 @@ def check(st: AdState, a: Adaptive, now: float) -> AdState:
         if st.stepped == "up" and st.before is not None and avg - st.before < a.gain:
             back = clamp(flow - a.step, a)
             st = _changed(st, now, back, phase="valve_limit", stepped=None, held_since=None,
-                          blocked_until=now + a.lower_s)
+                          blocked_until=now + LIMIT_CHECKS * a.check_s, limit_at=avg)
             return replace(st, steps=_log(st, now, "limit",
                 f"The step to {_g(flow)} °C warmed the floor water by only {avg - st.before:.1f} °C: "
                 f"the mixing valve is the limit · back to {_g(back)} °C"))
@@ -134,8 +158,12 @@ def check(st: AdState, a: Adaptive, now: float) -> AdState:
             st = _changed(st, now, up, phase="holding", stepped=None, held_since=now, before=None)
             return replace(st, steps=_log(st, now, "back",
                 f"{w}, below {_g(lo)}: {_g(flow)} was too little · back to {_g(up)}, holding {_dur(a.lower_s)}"))
+        note = ""
         if st.blocked_until is not None and now < st.blocked_until:
-            return replace(st, phase="valve_limit")
+            if st.limit_at is None or avg >= st.limit_at - a.close:
+                return replace(st, phase="valve_limit")
+            # The floor water fell well below where the valve held it: the valve is not what holds it now.
+            note = f" · well below the {st.limit_at:.1f} °C the valve held, so the valve is not the limit now"
         if flow >= a.high:
             if st.phase != "ceiling":
                 st = replace(st, phase="ceiling", stepped=None)
@@ -143,8 +171,9 @@ def check(st: AdState, a: Adaptive, now: float) -> AdState:
                     f"{w}, below {_g(lo)}, but {_g(flow)} °C is the most it may ask"))
             return st
         up = min(flow + a.step, a.high)
-        st = _changed(st, now, up, phase="rising", stepped="up", before=avg, held_since=None, blocked_until=None)
-        return replace(st, steps=_log(st, now, "up", f"{w}, below {_g(lo)}"))
+        st = _changed(st, now, up, phase="rising", stepped="up", before=avg, held_since=None, blocked_until=None,
+                      limit_at=None)
+        return replace(st, steps=_log(st, now, "up", f"{w}, below {_g(lo)}{note}"))
 
     if avg > hi:
         if flow <= a.low:
@@ -158,7 +187,7 @@ def check(st: AdState, a: Adaptive, now: float) -> AdState:
         return replace(st, steps=_log(st, now, "down", f"{w}, above {_g(hi)}"))
 
     # Inside the band.
-    st = replace(st, stepped=None if st.stepped == "up" else st.stepped, blocked_until=None)
+    st = replace(st, stepped=None if st.stepped == "up" else st.stepped, blocked_until=None, limit_at=None)
     if st.held_since is None or st.phase not in ("holding",):
         st = replace(st, phase="holding", held_since=now if st.held_since is None else st.held_since)
         st = replace(st, steps=_log(st, now, "hold", f"{w}, within {_g(lo)}–{_g(hi)}"))

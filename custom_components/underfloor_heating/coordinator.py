@@ -707,6 +707,14 @@ class UfhCoordinator:
             ids["asked"] = boilers[0].entity_id
         return ids
 
+    def _loops_why(self, was: tuple[int, ...], now_open: list[int]) -> str:
+        """'Loops 1, 2 opened · Loop 6 closed', for the Adaptive step list."""
+        def part(ns: list[int], verb: str) -> str:
+            return f"{'Loops' if len(ns) > 1 else 'Loop'} {', '.join(str(n) for n in ns)} {verb}" if ns else ""
+        opened_ = part(sorted(set(now_open) - set(was)), "opened")
+        closed_ = part(sorted(set(was) - set(now_open)), "closed")
+        return " · ".join(x for x in (opened_, closed_) if x) or "The open loops changed"
+
     def _wants_heat(self, guard: Guard) -> list[int]:
         open_loops = [n for n, v in self.verdicts.items() if v.open]
         return open_loops if self.heating_season and guard.state != "cut" else []
@@ -730,8 +738,11 @@ class UfhCoordinator:
                 n = open_loops[0]
                 name = self.store.config.loops[n].name
                 who = f"Loop {n}" + (f" · {name}" if name and name != f"Loop {n}" else "")
-                st = asking.opened(st, a, now, f"{who} opened: started at {asking.clamp(a.start, a):g} °C")
+                st = asking.opened(st, a, now, f"{who} opened: started at {asking.clamp(a.start, a):g} °C",
+                                   tuple(open_loops))
             else:
+                if tuple(open_loops) != st.loops:
+                    st = asking.loops_changed(st, now, tuple(open_loops), self._loops_why(st.loops, open_loops))
                 pump_ok = not s.pump_plug or self.pump_on is True
                 counting = (any(v == "open" for v in self.valves.values()) and pump_ok and self.exercise is None
                             and self.request_at is not None and self.request_flow == st.flow)

@@ -299,6 +299,23 @@ async def test_adaptive_forgets_when_every_loop_closes_and_on_a_mode_change(hass
 
 
 
+async def test_adaptive_hears_loops_opening_while_others_stay_open(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    await c.set_loop(1, "closed")
+    await hass.async_block_till_done()
+    await c.evaluate("test")
+    loops = c.ad_state().loops
+    assert loops and 1 not in loops
+    runtime.store.ask["adaptive"] = {**c.ad_state().to_dict(), "phase": "valve_limit", "blocked_until": 9e12, "limit_at": 34.0}
+    await c.set_loop(1, "open")
+    await hass.async_block_till_done()
+    st = c.ad_state()
+    assert 1 in st.loops and st.phase == "changed" and st.blocked_until is None
+    assert st.steps[-1].kind == "changed" and st.steps[-1].why.startswith("Loop 1 opened")
+
+
 async def test_adaptive_starts_afresh_after_a_restart_and_drops_learned_data(hass, house, ufh):
     runtime = rt(hass, ufh)
     boiler(hass, runtime)
