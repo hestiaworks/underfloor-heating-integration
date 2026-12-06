@@ -27,8 +27,8 @@ def states(open_=True, changed=T - 10 * H, mode="auto", hold=None):
     return {n: LoopState(open_, changed, mode, hold, False) for n in range(1, 7)}
 
 
-def inputs(now=T, supply=38.0, season=True, demands=None, surface=None, wants=None):
-    return Inputs(now, supply, season, True, demands or {}, surface or {}, wants or {}, {})
+def inputs(now=T, supply=38.0, season=True, demands=None, surface=None, wants=None, **kw):
+    return Inputs(now, supply, season, True, demands or {}, surface or {}, wants or {}, {}, **kw)
 
 
 AUTO = {n: True for n in range(1, 7)}
@@ -112,7 +112,8 @@ def test_window_pause_after_delay():
 def test_minimum_times_hold_room_logic():
     s = states(open_=True, changed=T - 59 * 60)
     v = decide(cfg(), s, OK, inputs(wants={1: False}), AUTO)
-    assert v[1].open and "minimum open" in v[1].reason.lower()
+    assert v[1].open and "A loop stays open at least 60 min" in v[1].reason and v[1].until == T + 60
+    assert v[1].reason.startswith("Waiting until ")
     s = states(open_=True, changed=T - 60 * 60)
     assert not decide(cfg(), s, OK, inputs(wants={1: False}), AUTO)[1].open
     s = states(open_=False, changed=T - 29 * 60)
@@ -158,3 +159,47 @@ def test_window_from_a_room_sensor():
     i = replace(inputs(wants={1: True}), windows={"living_room": T - 16 * 60})
     v = decide(cfg(), states(), OK, i, AUTO)
     assert not v[1].open and v[1].rule == "window"
+
+
+def test_checks_run_in_order_and_name_the_one_that_decided():
+    v = decide(cfg(), states(), OK, inputs(wants={1: True}), AUTO)[1]
+    assert [c.key for c in v.checks] == ["guard", "hand", "season", "window", "room"]
+    assert [c.state for c in v.checks] == ["pass", "pass", "pass", "pass", "decides"]
+    assert v.checks[-1].text.startswith("Wants it open")
+
+
+def test_a_minimum_time_decides_and_names_its_setting():
+    s = states(open_=False, changed=T - 10 * 60)
+    v = decide(cfg(), s, OK, inputs(wants={1: True}, clock=lambda t: f"@{int(t - T)}"), AUTO)[1]
+    assert not v.open and v.until == T + 20 * 60
+    assert [c.state for c in v.checks][-2:] == ["says", "decides"]
+    assert v.checks[-1].key == "minimum" and "A loop stays closed at least 30 min" in v.checks[-1].text
+    assert v.reason == "Waiting until @1200 · A loop stays closed at least 30 min (closed at @-600)"
+
+
+def test_a_hold_stops_the_list_at_the_hand_check():
+    v = decide(cfg(), states(hold=False), OK, inputs(wants={1: True}), AUTO)[1]
+    assert [c.key for c in v.checks] == ["guard", "hand"] and v.checks[-1].state == "decides"
+
+
+def test_the_owners_change_skips_the_minimum_time_for_the_loops_it_moves():
+    s = states(open_=False, changed=T - 10 * 60)
+    why = "you set Most loops open at once to 2"
+    v = decide(cfg(), s, OK, inputs(wants={1: True, 6: True}, user_change=why, prev_room_wants={1: False, 6: True}), AUTO)
+    assert v[1].open and v[1].skipped and v[1].reason.endswith("applied now: " + why)
+    assert v[1].checks[-1].state == "skipped" and v[1].checks[-2].state == "decides"
+    # Loop 6 wanted open before the change too: the change did not move it, so it still waits.
+    assert not v[6].open and not v[6].skipped
+
+
+def test_setting_a_loop_back_to_auto_skips_its_minimum_time():
+    s = states(open_=True, changed=T - 10 * 60)
+    v = decide(cfg(), s, OK, inputs(wants={1: False}, user_change="you set it back to Auto",
+                                    user_loops=frozenset({1}), prev_room_wants={1: False}), AUTO)[1]
+    assert not v.open and v.skipped
+
+
+def test_without_the_owners_change_room_logic_still_waits():
+    s = states(open_=False, changed=T - 10 * 60)
+    v = decide(cfg(), s, OK, inputs(wants={1: True}, prev_room_wants={1: False}), AUTO)[1]
+    assert not v.open and not v.skipped

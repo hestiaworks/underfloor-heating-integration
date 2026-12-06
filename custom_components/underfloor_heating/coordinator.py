@@ -80,6 +80,11 @@ class UfhCoordinator:
         self.unknown_since: dict[int, float | None] = {}
         self.demands: dict[str, Demand] = store.demands  # kept across restarts
         self.verdicts: dict[int, Verdict] = {}
+        # The owner's own change, waiting for the next pass: (what, loops it names). It skips the
+        # minimum times for the loops it moves (decide.py); `applied` says so on the page.
+        self._user_change: tuple[str, frozenset[int]] | None = None
+        self._prev_room_wants: dict[int, bool | None] = {}
+        self.applied: dict[str, Any] | None = None
         self.pass_demands: dict[str, Demand] = {}  # every decider's demand in the last pass (areas included)
         self.last_built: Built | None = None
         # Room Thermostat room → (passes its entity has had no state, since when)
@@ -152,7 +157,10 @@ class UfhCoordinator:
         others += [r["sensor"] for r in cfg.area_rules.values() if r.get("mode") == "sensor" and r.get("sensor")]
         self._watch.append(async_track_state_change_event(self.hass, others, self._other_changed))
 
-    def config_changed(self) -> None:
+    def config_changed(self, user: str | None = None) -> None:
+        """Settings were saved. `user` says what the owner changed, for the loops it moves."""
+        if user:
+            self._user_change = (user, frozenset())
         s = self.store.config.settings
         if s.ask_mode != self._ask_mode:
             # A new way of deciding starts from its own beginning, not from what the other left.
@@ -297,6 +305,7 @@ class UfhCoordinator:
                 return
             self.store.loops[n] = replace(st, mode="auto", hold=None)
             why = "Given back to Room Thermostat"
+            self._user_change = ("you set it back to Auto", frozenset({n}))
         else:
             hold = mode == "open"
             self.store.loops[n] = replace(st, hold=hold)
@@ -461,8 +470,12 @@ class UfhCoordinator:
                 st_w = hass.states.get(room.window_sensor) if room.window_sensor else None
                 if st_w is not None and st_w.state == "on":
                     windows[rid] = st_w.last_changed.timestamp()
+        user, self._user_change = self._user_change, None
+        clock = lambda t: dt_util.as_local(dt_util.utc_from_timestamp(t)).strftime("%H:%M")  # noqa: E731
         inputs = Inputs(now, self.supply, self.heating_season, rt_linked, demands, surface, wants, room_reasons,
-                        windows, loop_surface)
+                        windows, loop_surface, user_change=user[0] if user else None,
+                        user_loops=user[1] if user else frozenset(), prev_room_wants=self._prev_room_wants,
+                        clock=clock)
 
         # Hand-over: a loop Room Thermostat can now control is held where it is until Auto.
         heard = store.heard | {f for f, src in built.follows.items() if src in store.heard}
@@ -496,10 +509,17 @@ class UfhCoordinator:
                 wants[n] = None
         decide_ctl = {n: ctl[n] or (n in waiting and store.loops[n].mode == "auto") for n in cfg.loops}
         verdicts = decide(cfg, store.loops, guard, inputs, decide_ctl)
+        self._prev_room_wants = dict(wants)
+        moved = {n: v.open for n, v in verdicts.items() if v.skipped}
+        if moved and user:
+            self.applied = {"at": now, "what": user[0], "loops": moved,
+                            "was": {n: store.loops[n].changed_at for n in moved}}
         for n in waiting:
             v = verdicts[n]
             if v.rule == "keep":
-                verdicts[n] = Verdict(v.open, f"No reading from {missing[n][0]} · kept as it is", "keep", v.surface_closed)
+                why = f"No reading from {missing[n][0]} · kept as it is"
+                checks = v.checks[:-1] + (replace(v.checks[-1], text=why),) if v.checks else ()
+                verdicts[n] = replace(v, reason=why, checks=checks)
         verdicts = self._apply_exercise(verdicts, now, guard)
         if self.override is not None and self.override_until is not None and now >= self.override_until:
             self.override = None

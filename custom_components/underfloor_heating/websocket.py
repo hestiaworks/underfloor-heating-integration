@@ -125,6 +125,8 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
             "areas": [{"id": a, "name": names.get(a, a), "decided_by": d.payload()} for a, d in built.areas.get(n, [])],
             "valve": c.valves.get(n, "unknown"), "wanted": None if v is None else v.open,
             "reason": None if v is None else v.reason, "rule": None if v is None else v.rule,
+            "checks": [] if v is None else [asdict(x) for x in v.checks],
+            "until": None if v is None else v.until,
             "mode": st.mode if st else "manual", "hold": st.hold if st else None,
             "controllable": bool(c.controllable.get(n)), "changed_at": st.changed_at if st else None,
             "flow": flows.get(n), "share": shares.get(n),
@@ -148,7 +150,7 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
         "pump": {"plug": s.pump_plug, "on": c.pump_on, "speed": s.pump_speed, "start_s": s.pump_start_s,
                  "power_on": c._plug_power_on()},
         "problems": [asdict(p) for p in c.problems],
-        "loops": loops, "shared": shared, "rooms": list(rooms.values()), "area_mode": area_mode(store.config),
+        "loops": loops, "shared": shared, "applied": c.applied, "rooms": list(rooms.values()), "area_mode": area_mode(store.config),
         "boiler": boiler,
         "floor_minimum": {"flow": c.asked_flow(), "sent": c.request_at is not None},
         "ask": ask_payload(store, c),
@@ -660,11 +662,26 @@ def ws_settings_get(hass, connection, msg) -> None:
     connection.send_result(msg["id"], _runtime(hass).store.config.to_dict())
 
 
+def describe_change(old: Config, new: Config) -> str:
+    """What the owner changed, in the words the page uses, for the loops it moves at once."""
+    for before, after in ((old.area_settings, new.area_settings), (old.rooms, new.rooms)):
+        for k, b in after.items():
+            a = before.get(k)
+            if a is None:
+                continue
+            if a.most_open != b.most_open:
+                return f"you set Most loops open at once to {b.most_open}"
+            if list(a.order) != list(b.order):
+                return "you changed the loop order"
+    return "you changed the settings"
+
+
 async def _save_config(hass, cfg: Config) -> None:
     runtime = _runtime(hass)
+    old = runtime.store.config
     runtime.store.config = cfg
     await runtime.store.async_save_now()
-    runtime.coordinator.config_changed()
+    runtime.coordinator.config_changed(describe_change(old, cfg))
 
 
 @websocket_api.require_admin

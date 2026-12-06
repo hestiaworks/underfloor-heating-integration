@@ -164,6 +164,36 @@ async def test_minimum_times_survive_restart(hass, house, freezer):
     assert house.relay(6) == "on"  # closed, 61 min after it opened
 
 
+async def test_the_owners_change_applies_at_once_and_says_so(hass, house, freezer):
+    from custom_components.underfloor_heating.websocket import _save_config
+
+    entry = await setup(hass)
+    runtime = rt(hass, entry)
+    c = runtime.coordinator
+    cfg = runtime.store.config
+    living = Room("living", "Living room", "rt", order=[5, 6], most_open=1)
+    runtime.store.config = replace(cfg, loops={**cfg.loops, 5: replace(cfg.loops[5], rooms=["living"]),
+                                               6: replace(cfg.loops[6], rooms=["living"])},
+                                   rooms={"living": living})
+    runtime.store.links["room_thermostat"] = Link("rt-entry", "0.18.0")
+    await c.set_demand(Demand("living", True, 21.4, 22.0, False, False, dt_util.utcnow().timestamp()))
+    for n in (5, 6):
+        await c.set_loop(n, "auto")
+    await hass.async_block_till_done()
+    assert house.relay(5) == "off" and house.relay(6) == "on"  # 5 leads; 6 closed at once (set back to Auto)
+    await advance(hass, freezer, 5)
+    six = next(x for x in c.verdicts[6].checks if x.key == "room")
+    assert six.state == "decides" and not c.verdicts[6].skipped
+
+    cfg = runtime.store.config
+    await _save_config(hass, replace(cfg, rooms={"living": replace(living, most_open=2)}))
+    await hass.async_block_till_done()
+    assert house.relay(6) == "off"  # open now, 5 min after it closed: no 60 min wait
+    last = runtime.store.log[-1]
+    assert last.what == "Loop 6 opened" and last.why.endswith("applied now: you set Most loops open at once to 2")
+    assert c.applied["what"] == "you set Most loops open at once to 2" and c.applied["loops"] == {6: True}
+
+
 async def test_exercise_moves_each_loop_out_of_season(hass, house, ufh, freezer):
     runtime = rt(hass, ufh)
     runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, season=False))

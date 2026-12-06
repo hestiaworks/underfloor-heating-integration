@@ -464,6 +464,27 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .srow .rolec{display:flex;justify-content:flex-end}
 .srow .status{min-width:96px;text-align:center}
 .row .lidx{width:40px;flex:none}
+.lname.why{cursor:pointer}
+.lname.why:hover .nm{text-decoration:underline;text-decoration-color:var(--muted);text-underline-offset:3px}
+.lname.why:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lwhy{background:var(--canvas);padding:6px 16px 14px 68px}
+.lwhy .lh{font:600 11px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:10px 0 8px}
+.ck{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 16px;padding:8px 12px;border-left:2px solid var(--line)}
+.ck + .ck{margin-top:2px}
+.ck .k,.ck .v{font:400 13px/1.45 Barlow;color:var(--muted);min-width:0}
+.ck .k{font-weight:500}
+.ck.pass .v::before{content:"✓ ";color:var(--ok)}
+.ck.says .k,.ck.says .v{color:var(--ink)}
+.ck.decides{border-left-color:var(--accent);background:var(--wash)}
+.ck.decides .k,.ck.decides .v{color:var(--ink)}
+.ck .tag{display:inline-block;font:600 10px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--accent-ink);margin-left:8px;vertical-align:1px}
+.ck.skipped .v{text-decoration:line-through;text-decoration-color:var(--muted)}
+.ck.skipped .v span{text-decoration:none;display:inline-block}
+.lwhy .res{padding:12px 12px 2px;font:600 14px/1.4 Barlow}
+.lwhy .res .small{font-weight:400;margin-left:8px}
+.applied{background:var(--ok-wash);padding:12px 20px;display:flex;gap:12px;align-items:flex-start}
+.applied .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);margin-top:7px;flex:none}
+@container page (max-width:760px){.lwhy{padding-left:16px}.ck{grid-template-columns:minmax(0,1fr)}}
 .share{height:4px;background:var(--raised);margin:6px 0 0 auto;width:100%}
 .share > div{height:100%;background:var(--c-return)}
 /* timeline */
@@ -2140,6 +2161,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "link") this._ws({ type: "underfloor_heating/link", domain: v }).then(() => this._render());
     else if (act === "unlink") this._ws({ type: "underfloor_heating/unlink", domain: v }).then(() => this._render());
     else if (act === "all-log") this._set({ allLog: !this._s.allLog });
+    else if (act === "why") this._set({ why: this._s.why === Number(v) ? null : Number(v) });
     else if (act === "setup-open") { e.preventDefault(); this._draft = this._settings ? JSON.parse(JSON.stringify(this._settings)) : null; this._s.setup = null; this._s.guide = null; this._goStep(this._nextStep()); }
     else if (act === "setup-exit") { e.preventDefault(); this._ws({ type: "underfloor_heating/setup/restore" }); this._set({ setup: null }); }
     else this._clickMore(act, v, el);
@@ -2391,13 +2413,42 @@ class UnderfloorHeatingPage extends HTMLElement {
     const tag = extra.role ? `<span class="role${extra.role === "leading" ? " lead" : ""}">${extra.role}</span>` : extra.tag ? `<span class="tag">${esc(extra.tag)}</span>` : "";
     const metaBits = [l.flow != null ? `${f1(l.flow)} l/min · ${share ?? 0} % of the flow` : this._data?.calibrated ? "no flow" : "not calibrated"];
     if (room) metaBits.push(`room ${room.temperature != null ? f1(room.temperature) + "°" : "—"}${room.target != null ? " → " + room.target + "°" : ""}`);
+    const why = (l.checks || []).length > 0;
+    const shown = why && this._s.why === l.n;
+    const nameAttrs = why ? ` why" data-act="why" data-v="${l.n}" role="button" tabindex="0" aria-expanded="${shown}" title="Why it is ${l.wanted ? "open" : "closed"}` : "";
     return `<div class="${cls}"><span class="idx">${l.n}</span>
-      <div class="lname"><div class="nm${l.rooms.length ? "" : " unmapped"}">${esc(fullName(l))}${tag}</div><div class="small">${esc(extra.sub ?? l.reason ?? "")}</div><div class="small lmeta">${esc(metaBits.join(" · "))}</div></div>
+      <div class="lname${nameAttrs}"><div class="nm${l.rooms.length ? "" : " unmapped"}">${esc(fullName(l))}${tag}</div><div class="small">${esc(extra.sub ?? l.reason ?? "")}</div><div class="small lmeta">${esc(metaBits.join(" · "))}</div></div>
       <span><span class="${pillCls}">${pill}</span></span>
       <span class="num">${l.flow != null ? f1(l.flow) + '<span class="small"> l/min</span>' : "—"}</span>
       <span class="num">${share != null ? share + " %" : "—"}<div class="share"><div style="width:${share || 0}%"></div></div></span>
       <span class="rt">${room ? this._roomCell(room) : ""}</span>
-      <span class="act">${this._loopControl(l)}</span></div>`;
+      <span class="act">${this._loopControl(l)}</span></div>${shown ? this._loopWhy(l) : ""}`;
+  }
+
+  /** A loop's checks, in the order they ran; the one that decided is marked. */
+  _loopWhy(l) {
+    const word = l.wanted ? "open" : "closed";
+    const rows = l.checks.map((c) => `<div class="ck ${c.state}"><span class="k">${esc(c.label)}${c.state === "decides" ? '<span class="tag">Decides</span>' : ""}</span><span class="v">${esc(c.text)}</span></div>`).join("");
+    const until = l.until ? ` until ${hhmm(l.until)}` : "";
+    const after = l.until && l.rule === "room" ? `<span class="small">then it ${l.wanted ? "may close" : "opens"} by itself if the room still ${l.wanted ? "doesn't need" : "wants"} heat</span>` : "";
+    return `<div class="lwhy" aria-label="Why ${esc(fullName(l))} is ${word}"><div class="lh">Why it is ${word} · checked in this order</div>${rows}<div class="res">${word[0].toUpperCase() + word.slice(1)}${until}${after}</div></div>`;
+  }
+
+  /** After the owner's change moved a loop past its minimum time: a line saying so, for a while. */
+  _appliedLine(order) {
+    const a = this._data?.applied, s = this._settings?.settings;
+    if (!a || !s || Date.now() / 1000 - a.at > 900) return "";
+    const ns = order.filter((n) => a.loops[String(n)] !== undefined);
+    if (!ns.length) return "";
+    const loops = this._data.loops;
+    const name = (n) => { const l = loops.find((x) => x.n === n); return l ? fullName(l) : `Loop ${n}`; };
+    const head = ns.map((n) => `${esc(name(n))} ${a.loops[String(n)] ? "opened" : "closed"}`).join(", ");
+    const n0 = ns[0], opened = a.loops[String(n0)], was = a.was?.[String(n0)];
+    const hold = opened ? s.min_closed_s : s.min_open_s;
+    const setting = `A loop stays ${opened ? "closed" : "open"} at least`;
+    const sub = was != null ? `It had ${opened ? "closed" : "opened"} at ${hhmm(was)}. A change you make skips <b>${setting}</b>, so it didn't wait until ${hhmm(was + hold)}.`
+      : `A change you make skips <b>${setting}</b>.`;
+    return `<div class="applied" role="status"><span class="dot"></span><div class="grow"><div><b>Applied now.</b> ${head} at ${hhmm(a.at)}.</div><div class="sub">${sub}</div></div></div>`;
   }
 
   _loopsTable() {
@@ -3058,7 +3109,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   _step2(d, data) {
     const s = d.settings;
     const measuring = this._s.measuring;
-    const minInfo = this._info("u-min", "Minimum times", "Once a loop opens it stays open at least this long, and once it closes it stays closed at least this long. A floor reacts over hours, so switching faster only wears the valves and the pump.");
+    const minInfo = this._info("u-min", "Minimum times", "Once a loop opens it stays open at least this long, and once it closes it stays closed at least this long. A floor reacts over hours, so switching faster only wears the valves and the pump. Your own changes don't wait: a new order, a new Most loops open at once, or a loop set back to Auto applies straight away.");
     const guardInfo = this._info("u-guard", "Supply guard", "If the mixing valve sticks, hot boiler water could reach the floor. Above the warning you get a Problems item; above the cut-off every loop closes until the supply cools again.");
     const measured = data.setup?.actuator_measured;
     return `${this._head("Pump", "The pump's speed and the mixing valve are set by hand on the manifold. The module can't read them, so enter what the dials show.")}
@@ -3336,7 +3387,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     // Loops: one row each, Edit opens the loop's editor in place
     sec.push(this._loopsSection(d, loops, liveLoops));
 
-    const minInfo = this._info("s-min", "Minimum times", `Once a loop opens it stays open at least ${Math.round(s.min_open_s / 60)} min, and once it closes it stays closed at least ${Math.round(s.min_closed_s / 60)} min, even if the room crosses its target in between. A floor reacts over hours, so switching faster only wears the valves and the pump without changing comfort.`);
+    const minInfo = this._info("s-min", "Minimum times", `Once a loop opens it stays open at least ${Math.round(s.min_open_s / 60)} min, and once it closes it stays closed at least ${Math.round(s.min_closed_s / 60)} min, even if the room crosses its target in between. A floor reacts over hours, so switching faster only wears the valves and the pump without changing comfort. Your own changes don't wait: a new order, a new Most loops open at once, or a loop set back to Auto applies straight away.`);
     sec.push(`<section><div class="sl codeline">Minimum times${minInfo} <span class="est">— for every loop</span></div><div class="band"><div class="row tall formrow"><div class="form2">
       <div><div class="lbl">A loop stays open at least</div>${this._num("settings.min_open_s", s.min_open_s, { scale: 60, step: 5, min: 0, max: 480, unit: "min", aria: "Minimum time open" })}<div class="small">Frost protection and the supply guard can still close or open a loop early.</div></div>
       <div><div class="lbl">A loop stays closed at least</div>${this._num("settings.min_closed_s", s.min_closed_s, { scale: 60, step: 5, min: 0, max: 480, unit: "min", aria: "Minimum time closed" })}<div class="small">Keeps valves and the manifold pump from chattering around the target.</div></div></div></div></div></section>`);
@@ -3759,6 +3810,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   }
 
   _acKey(e) {
+    if (e.target?.dataset?.act === "why" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); this._click(e); return; }
     const key = e.target?.dataset?.ac;
     if (!key) return;
     const opts = this._acOpts(key);
@@ -3794,7 +3846,7 @@ class UnderfloorHeatingPage extends HTMLElement {
           <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="dec|${esc(r.id)}|${i}|-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="dec|${esc(r.id)}|${i}|1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
         <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`dec.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
           <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, min: 0.1, max: 5, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, min: 0.5, max: 12, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>
-        <div class="row"><div class="grow"><div class="codeline">Rotate leading loops daily${rotInfo}</div><div class="sub">${s.rotate ? "On: the order shifts by one each night." : "Off by default. The same loops lead every day."}</div></div>${this._tog("settings.rotate", s.rotate, "Rotate leading loops daily")}</div></div>`;
+        ${this._appliedLine(r.order)}<div class="row"><div class="grow"><div class="codeline">Rotate leading loops daily${rotInfo}</div><div class="sub">${s.rotate ? "On: the order shifts by one each night." : "Off by default. The same loops lead every day."}</div></div>${this._tog("settings.rotate", s.rotate, "Rotate leading loops daily")}</div></div>`;
     }).join("")}</section>`;
   }
 
@@ -3815,7 +3867,7 @@ class UnderfloorHeatingPage extends HTMLElement {
             <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="${rk}|${esc(r.id)}|${i}|-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="${rk}|${esc(r.id)}|${i}|1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
           <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`${rk}.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
             <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, min: 0.1, max: 5, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, min: 0.5, max: 12, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>
-          <div class="row"><div class="grow"><div class="codeline">Rotate leading loops daily${rotInfo}</div><div class="sub">${s.rotate ? "On: the order shifts by one each night." : "Off by default. The same loops lead every day."}</div></div>${this._tog("settings.rotate", s.rotate, "Rotate leading loops daily")}</div></div>`;
+          ${this._appliedLine(r.order)}<div class="row"><div class="grow"><div class="codeline">Rotate leading loops daily${rotInfo}</div><div class="sub">${s.rotate ? "On: the order shifts by one each night." : "Off by default. The same loops lead every day."}</div></div>${this._tog("settings.rotate", s.rotate, "Rotate leading loops daily")}</div></div>`;
       }).join("")}</section>`);
     }
 
