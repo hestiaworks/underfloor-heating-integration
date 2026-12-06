@@ -469,22 +469,22 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .lname.why:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .lwhy{background:var(--canvas);padding:6px 16px 14px 68px}
 .lwhy .lh{font:600 11px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:10px 0 8px}
-.ck{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 16px;padding:8px 12px;border-left:2px solid var(--line)}
-.ck + .ck{margin-top:2px}
-.ck .k,.ck .v{font:400 13px/1.45 Barlow;color:var(--muted);min-width:0}
-.ck .k{font-weight:500}
-.ck.pass .v::before{content:"✓ ";color:var(--ok)}
-.ck.says .k,.ck.says .v{color:var(--ink)}
-.ck.decides{border-left-color:var(--accent);background:var(--wash)}
-.ck.decides .k,.ck.decides .v{color:var(--ink)}
-.ck .tag{display:inline-block;font:600 10px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--accent-ink);margin-left:8px;vertical-align:1px}
-.ck.skipped .v{text-decoration:line-through;text-decoration-color:var(--muted)}
-.ck.skipped .v span{text-decoration:none;display:inline-block}
+.wck{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 16px;padding:8px 12px;border-left:2px solid var(--line)}
+.wck + .wck{margin-top:2px}
+.wck .k,.wck .v{font:400 13px/1.45 Barlow;color:var(--muted);min-width:0}
+.wck .k{font-weight:500}
+.wck.pass .v::before{content:"✓ ";color:var(--ok)}
+.wck.says .k,.wck.says .v{color:var(--ink)}
+.wck.decides{border-left-color:var(--accent);background:var(--wash)}
+.wck.decides .k,.wck.decides .v{color:var(--ink)}
+.wck .tag{display:inline-block;font:600 10px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--accent-ink);margin-left:8px;vertical-align:1px}
+.wck.skipped .v{text-decoration:line-through;text-decoration-color:var(--muted)}
+.wck.skipped .v span{text-decoration:none;display:inline-block}
 .lwhy .res{padding:12px 12px 2px;font:600 14px/1.4 Barlow}
 .lwhy .res .small{font-weight:400;margin-left:8px}
 .applied{background:var(--ok-wash);padding:12px 20px;display:flex;gap:12px;align-items:flex-start}
 .applied .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);margin-top:7px;flex:none}
-@container page (max-width:760px){.lwhy{padding-left:16px}.ck{grid-template-columns:minmax(0,1fr)}}
+@container page (max-width:760px){.lwhy{padding-left:16px}.wck{grid-template-columns:minmax(0,1fr)}}
 .share{height:4px;background:var(--raised);margin:6px 0 0 auto;width:100%}
 .share > div{height:100%;background:var(--c-return)}
 /* timeline */
@@ -2428,7 +2428,7 @@ class UnderfloorHeatingPage extends HTMLElement {
   /** A loop's checks, in the order they ran; the one that decided is marked. */
   _loopWhy(l) {
     const word = l.wanted ? "open" : "closed";
-    const rows = l.checks.map((c) => `<div class="ck ${c.state}"><span class="k">${esc(c.label)}${c.state === "decides" ? '<span class="tag">Decides</span>' : ""}</span><span class="v">${esc(c.text)}</span></div>`).join("");
+    const rows = l.checks.map((c) => `<div class="wck ${c.state}"><span class="k">${esc(c.label)}${c.state === "decides" ? '<span class="tag">Decides</span>' : ""}</span><span class="v">${esc(c.text)}</span></div>`).join("");
     const until = l.until ? ` until ${hhmm(l.until)}` : "";
     const after = l.until && l.rule === "room" ? `<span class="small">then it ${l.wanted ? "may close" : "opens"} by itself if the room still ${l.wanted ? "doesn't need" : "wants"} heat</span>` : "";
     return `<div class="lwhy" aria-label="Why ${esc(fullName(l))} is ${word}"><div class="lh">Why it is ${word} · checked in this order</div>${rows}<div class="res">${word[0].toUpperCase() + word.slice(1)}${until}${after}</div></div>`;

@@ -16,3 +16,16 @@ def test_the_cache_key_follows_the_manifest():
     manifest = json.loads((ROOT / "manifest.json").read_text())
     assert VERSION == manifest["version"]
     assert PAGE_MODULE_URL.endswith(f"?v={manifest['version']}")
+
+
+def test_nothing_but_the_chart_kit_lays_out_the_chart_container():
+    """`.ck` is every chart's box. 0.6.0 reused the name for the loop checks list and its
+    two-column grid squeezed every chart into a 150 px column."""
+    import re
+
+    js = (ROOT / "frontend/underfloor-heating-page.js").read_text()
+    rules = re.findall(r"(?:^|})\s*([^{}@]*?)\{([^{}]*)\}", js, re.M)
+    bad = [sel.strip() for sel, body in rules
+           if re.search(r"(^|,)\s*\.ck(\s*[{,+]|\s*$|\.(?!tlk|dual)[\w-]+\s*$)", sel.strip())
+           and re.search(r"grid-template-columns|display\s*:", body)]
+    assert bad == []
