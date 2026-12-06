@@ -24,7 +24,7 @@ def _png_size(path: Path) -> tuple[int, int]:
 def test_domain_and_version():
     manifest = _manifest()
     assert manifest["domain"] == "underfloor_heating"
-    assert manifest["version"] == "0.6.2"
+    assert manifest["version"] == "0.6.3"
     assert manifest["config_flow"] is True
 
 

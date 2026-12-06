@@ -1,7 +1,7 @@
 """Every default the module starts with. Times in seconds, temperatures in °C."""
 
 DOMAIN = "underfloor_heating"
-VERSION = "0.6.2"
+VERSION = "0.6.3"
 PAGE_MODULE_URL = f"/{DOMAIN}/frontend/underfloor-heating-page.js?v={VERSION}"
 
 LOOPS = (1, 2, 3, 4, 5, 6)

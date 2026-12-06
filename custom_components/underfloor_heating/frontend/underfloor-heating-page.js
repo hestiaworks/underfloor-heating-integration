@@ -724,6 +724,9 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 .ark{display:none}
 .arwarn{color:var(--pending) !important;padding-top:0 !important}
 .arnotes{grid-column:2 / -1;display:flex;flex-direction:column;gap:4px}
+.arfold{display:flex;align-items:center;gap:16px;padding:12px 20px;border-top:1px solid var(--line)}
+.arfold .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.arname .arhide{align-self:flex-start;margin-top:6px;padding:0;height:auto;color:var(--muted)}
 .arnotes .small{color:var(--muted)}
 @container page (max-width:760px){.erow{grid-template-columns:minmax(0,1fr);padding:12px 16px}.el{padding-top:0}.argrid.ahead{display:none}.argrid{grid-template-columns:minmax(0,1fr);padding:14px 16px}.arname{padding-top:0}.ark{display:block;font:600 10px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.ark:empty{display:none}.arcell > .small{padding-top:0}.arnotes{grid-column:1}.arhead{padding:14px 16px 4px}}
 .rs-panel{width:100%}
@@ -2161,6 +2164,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "link") this._ws({ type: "underfloor_heating/link", domain: v }).then(() => this._render());
     else if (act === "unlink") this._ws({ type: "underfloor_heating/unlink", domain: v }).then(() => this._render());
     else if (act === "all-log") this._set({ allLog: !this._s.allLog });
+    else if (act === "fb-open") this._set({ fbOpen: { ...(this._s.fbOpen || {}), [v]: !this._s.fbOpen?.[v] } });
     else if (act === "why") this._set({ why: this._s.why === Number(v) ? null : Number(v) });
     else if (act === "setup-open") { e.preventDefault(); this._draft = this._settings ? JSON.parse(JSON.stringify(this._settings)) : null; this._s.setup = null; this._s.guide = null; this._goStep(this._nextStep()); }
     else if (act === "setup-exit") { e.preventDefault(); this._ws({ type: "underfloor_heating/setup/restore" }); this._set({ setup: null }); }
@@ -3664,8 +3668,10 @@ class UnderfloorHeatingPage extends HTMLElement {
       const rp = this._pickBox(`relay${l.n}`, `loops.${l.n}.relay`, l.relay, "relay", { placeholder: "Choose the relay" });
       const err = this._fieldErrFor(`loops.${l.n}.areas`);
       const erow = (label, body, field = "") => `<div class="erow"${field ? ` data-field="${field}"` : ""}><span class="el">${label}</span><div class="ebody">${body}</div></div>`;
-      const areaHead = shown.length ? `<div class="arules"><div class="arhead"><div>How each area opens the loop</div><div class="small">The loop opens while any of its areas is below its target.</div></div>
-          <div class="argrid ahead"><span>Area</span><span>How it’s decided</span><span>Sensor or area</span><span>Opens below</span></div>${shown.map((a) => this._ruleRow(d, a, l.n)).join("")}</div>` : "";
+      const allRt = shown.length && shown.every((a) => this._areaById(a)?.room);
+      const anyOpen = shown.some((a) => !this._areaById(a)?.room || this._s.fbOpen?.[a]);
+      const areaHead = shown.length ? `<div class="arules"><div class="arhead"><div>How each area opens the loop</div><div class="small">${allRt ? "Room Thermostat decides. The rules here are only a backup for when an area leaves it." : "The loop opens while any of its areas is below its target."}</div></div>
+          ${anyOpen ? `<div class="argrid ahead"><span>Area</span><span>How it’s decided</span><span>Sensor or area</span><span>Opens below</span></div>` : ""}${shown.map((a) => this._ruleRow(d, a, l.n)).join("")}</div>` : "";
       return row + `<div class="leditor">
         ${erow("Name", `<div class="ewide">${this._text(`loops.${l.n}.name`, l.name, `Loop ${l.n} name`)}</div><div class="small">Shown everywhere as "${esc(fullName(l))}": on Now, in the history and in the logbook.</div>`)}
         ${erow(`<span class="codeline">Valve type${typeInfo}</span>`, `<div class="seg" role="group" aria-label="Valve type">${[["no", "Normally open"], ["nc", "Normally closed"]].map(([k, label]) => `<button class="${l.valve_type === k ? "on" : ""}" data-act="vtype" data-v="${l.n}:${k}">${label}</button>`).join("")}</div><div class="small">Normally open valves draw power to close.</div>`)}
@@ -3686,6 +3692,20 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _ruleRow(d, a, n = null) {
     const name = this._areaName(a), r = this._ruleOf(d, a), room = this._areaById(a)?.room;
+    // Room Thermostat decides this area: its rule is only a backup, so it stays folded to one line
+    // until asked for (or until it has a problem to show).
+    if (room && !this._s.fbOpen?.[a] && !this._fieldErrFor(`area_rules.${a}.mode`) && !this._fieldErrFor(`area_rules.${a}.sensor`)
+        && !this._fieldErrFor(`area_rules.${a}.follow_area`)) {
+      const sensorName = (id) => this._hass?.states?.[id]?.attributes?.friendly_name || id;
+      const backup = r.mode === "sensor" ? `its own sensor, ${r.sensor ? sensorName(r.sensor) : "none chosen"} · opens below ${r.target ?? 21} °C`
+        : r.mode === "follow" ? `follows ${this._areaName(r.follow_area)}`
+          : r.mode === "keep_warm" ? "kept warm all season" : "nothing · the loop stays as you set it";
+      const others = n == null ? [] : Object.values(d.loops || {}).filter((l) => l.n !== n && (l.areas || []).includes(a)).map((l) => l.n).sort((x, y) => x - y);
+      const same = others.length ? ` · the same on ${others.length === 1 ? "loop" : "loops"} ${others.join(", ").replace(/, (\d+)$/, " and $1")}` : "";
+      return `<div class="arfold"><div class="grow"><div>${esc(name)} <span class="small">· decided by Room Thermostat</span></div>
+        <div class="small">Backup, used only if ${esc(name)} leaves Room Thermostat: ${esc(backup)}${same}</div></div>
+        <button class="btn sm quiet" data-act="fb-open" data-v="${esc(a)}" aria-expanded="false">Change</button></div>`;
+    }
     const modes = [["sensor", "Its own sensor"], ["follow", "Follows another area"], ["keep_warm", "Keep warm all season"]];
     const how = this._dd(`rm:${a}`, modes, r.mode || null, { aria: `How ${name} is decided`, placeholder: "Not decided", field: `area_rules.${a}.mode` });
     let what = "", target = `<span class="small">—</span>`, field = `area_rules.${a}.mode`;
@@ -3713,7 +3733,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       room ? `${esc(name)} is in a Room Thermostat room, which decides it. This rule is used only once it is no longer in one. If Room Thermostat itself stops, the loop behaves as today: with no news for 10 min it counts as no demand and closes.` : "",
     ].filter(Boolean);
     return `<div class="argrid${room ? " fallback" : ""}">
-      <span class="arname">${esc(name)}${room ? `<small>if it leaves Room Thermostat</small>` : ""}</span>
+      <span class="arname">${esc(name)}${room ? `<small>if it leaves Room Thermostat</small><button class="btn sm quiet arhide" data-act="fb-open" data-v="${esc(a)}" aria-expanded="true">Hide</button>` : ""}</span>
       <div class="arcell"><span class="ark">How it’s decided</span>${how}</div>
       <div class="arcell arwhat"><span class="ark">${r.mode === "follow" ? "Follows" : r.mode === "sensor" ? "Sensor" : ""}</span>${what}</div>
       <div class="arcell artarget"><span class="ark">Opens below</span>${target}</div>
