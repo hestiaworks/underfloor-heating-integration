@@ -322,6 +322,7 @@ async def test_adaptive_forgets_when_every_loop_closes_and_on_a_mode_change(hass
     await c.set_loop(1, "open")
     await hass.async_block_till_done()
     assert c.ad_state().flow == 46
+    assert c.ad_state().steps[-1].why.startswith("Loop 1") and "opened: started at 46" in c.ad_state().steps[-1].why
     runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, ask_mode="fixed"))
     c.config_changed()
     await hass.async_block_till_done()
@@ -354,3 +355,4 @@ async def test_adaptive_starts_afresh_after_a_restart_and_drops_learned_data(has
     await c.async_start()
     assert "levels" not in runtime.store.ask and "decision" not in runtime.store.ask
     assert c.ad_state().flow == 46  # the first pass opened it again at the start
+    assert c.ad_state().steps[-1].why == "Restarted: started again at 46 °C"  # no loop moved

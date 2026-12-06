@@ -130,6 +130,7 @@ class UfhCoordinator:
             self.tracks[n] = ValveTrack(st.open if relay is not None else None, None, None)
         # Adaptive starts afresh after a restart: the floor water before it says nothing about now.
         self.store.ask = {"adaptive": asking.closed(self.ad_state()).to_dict()} if self.store.ask else {}
+        self._ad_at = None  # so its first pass says "Restarted", not that a loop opened
         self._ask_mode = cfg.settings.ask_mode
         self._watch_entities()
         self._unsubs.append(async_track_time_interval(self.hass, self._tick, TICK))
@@ -758,8 +759,11 @@ class UfhCoordinator:
                 n = open_loops[0]
                 name = self.store.config.loops[n].name
                 who = f"Loop {n}" + (f" · {name}" if name and name != f"Loop {n}" else "")
-                st = asking.opened(st, a, now, f"{who} opened: started at {asking.clamp(a.start, a):g} °C",
-                                   tuple(open_loops))
+                start = asking.clamp(a.start, a)
+                # The first pass after a start: the loops were already open; Adaptive starts afresh.
+                why = (f"Restarted: started again at {start:g} °C" if prev_at is None
+                       else f"{who} opened: started at {start:g} °C")
+                st = asking.opened(st, a, now, why, tuple(open_loops))
             else:
                 if tuple(open_loops) != st.loops:
                     st = asking.loops_changed(st, now, tuple(open_loops), self._loops_why(st.loops, open_loops))
