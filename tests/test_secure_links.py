@@ -155,7 +155,7 @@ async def test_links_section_shows_what_came_from_each_module(hass, house, ufh, 
     runtime(hass, ufh).store.links["ebus_boiler"] = Link("boiler-entry", "0.1.22")
     await runtime(hass, ufh).coordinator.evaluate("test")
     result = await links_section(hass, hass_ws_client)
-    assert result["self"] == DOMAIN and result["version"] == "0.6.3"
+    assert result["self"] == DOMAIN and result["version"] == "0.7.0"
     rt, boiler = result["modules"]
     assert (rt["domain"], rt["state"], rt["version"], rt["needs"], rt["newer"]) == (
         "room_thermostat", "linked", "0.24.5", None, None)
