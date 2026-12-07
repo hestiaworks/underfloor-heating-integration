@@ -50,3 +50,22 @@ def test_holding_counts_the_checks_still_to_go_and_most_open_leaves_out_always_o
     assert "ad.down_checks - ad.above" in js
     assert js.count("this._ownLoops(d, r)") >= 2
     assert "max: r.order.length, unit: `of ${r.order.length}`" not in js
+
+
+def test_steps_today_are_compact_rows_with_dots_on_the_chart():
+    """0.7.1: one row per step (time above the change, a short reason), the full reason under a
+    tapped row, the last 4 until Show all; each step today is a dot on the Boiler asked line that
+    opens its row."""
+    js = (ROOT / "frontend/underfloor-heating-page.js").read_text()
+    for here in ('data-act="ak-open"', 'data-act="ak-all"', 'data-act="ak-dot"', "_askShort(", "open(?![a-z])", ".akrow{", ".akwhy{",
+                 ".akdot{", "Show all ${", "last ${SHOWN} of ${", 'aria-expanded="${open}"'):
+        assert here in js, here
+    assert '<span class="why">${esc(x.why)}</span></div>`' not in js  # the old two-line row
+
+
+def test_the_new_step_classes_collide_with_nothing():
+    """0.6.0 broke every chart by reusing a class name: each new class has one base rule."""
+    import re
+    js = (ROOT / "frontend/underfloor-heating-page.js").read_text()
+    for cls in ("akrow", "akwhy", "akdot", "akmore", "aksum"):
+        assert len(re.findall(r"(?:^|\n)\." + cls + r"\{", js)) == 1, cls

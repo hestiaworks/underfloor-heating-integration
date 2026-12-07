@@ -139,16 +139,35 @@ section{min-width:0}
 .aknow .status{margin-right:6px;vertical-align:1px}
 .mut{color:var(--muted)}
 .akhead{border-top:1px solid var(--line)}
-.akstep{display:grid;grid-template-columns:56px 130px minmax(0,1fr);gap:14px;align-items:baseline;padding:9px 20px;border-top:1px solid var(--line)}
-.akstep .t{font:500 13px/1.4 'Roboto Mono',monospace;color:var(--muted)}
-.akstep .v{font:700 14px/1.4 Barlow;font-variant-numeric:tabular-nums}
-.akstep .v.ok{color:var(--ok)}
-.akstep .v.up,.akstep .v.warn{color:var(--pending)}
-.akstep .why{font:400 13px/1.4 Barlow;color:var(--muted)}
+.akhead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.aksum{font:400 12px/1 Barlow;color:var(--muted)}
+.akstep{border-top:1px solid var(--line)}
+.akrow{display:grid;grid-template-columns:112px minmax(0,1fr) 14px;gap:12px;align-items:center;width:100%;min-height:48px;padding:7px 20px;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;font:inherit}
+.akrow:hover{background:rgba(127,127,127,.06)}
+.akrow:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.akrow .tv{display:flex;flex-direction:column;gap:1px;min-width:0}
+.akrow .t{font:500 11px/1.3 'Roboto Mono',monospace;color:var(--muted)}
+.akrow .v{font:700 14px/1.3 Barlow;font-variant-numeric:tabular-nums;white-space:nowrap}
+.akrow .s{font:400 13px/1.4 Barlow;color:var(--ink);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.akrow svg{transition:transform .15s}
+.akrow[aria-expanded="true"] svg{transform:rotate(180deg)}
+.akrow .v.ok{color:var(--ok)}
+.akrow .v.up,.akrow .v.warn{color:var(--pending)}
+.akrow .v.mem{color:var(--c-return)}
+.akwhy{padding:0 20px 10px 144px;font:400 13px/1.45 Barlow;color:var(--muted)}
+.akmore{display:flex;justify-content:flex-end;border-top:1px solid var(--line);padding:2px 8px}
+.akmore button{min-height:44px;padding:0 12px;border:0;background:transparent;color:var(--accent-ink);font:600 13px/1 Barlow;cursor:pointer}
+.akdot{position:absolute;z-index:4;width:24px;height:24px;margin:-12px 0 0 -12px;padding:0;border:0;background:transparent;cursor:pointer;display:grid;place-items:center}
+.akdot i{display:block;width:8px;height:8px;border-radius:50%;background:var(--c-set);box-shadow:0 0 0 2px var(--surface)}
+.akdot.ok i{background:var(--ok)}
+.akdot.up i,.akdot.warn i{background:var(--pending)}
+.akdot.mem i{background:var(--c-return)}
+.akdot.on i{width:12px;height:12px;box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--accent-ink)}
+.akdot:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .akgroup{border-top:1px solid var(--line);min-height:36px;padding-top:14px}
 .akrules{margin:0;padding:4px 20px 16px 44px;display:flex;flex-direction:column;gap:8px;font:400 14px/1.5 Barlow}
 .akrules li::marker{color:var(--accent);font-weight:600}
-@container page (max-width:760px){.aktop{grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px}.aktext{grid-column:1 / -1}.akn .big{font-size:28px}.akstep{grid-template-columns:48px minmax(0,1fr);padding:9px 16px}.akstep .why{grid-column:2}.akrules{padding-left:36px;padding-right:16px}}
+@container page (max-width:760px){.aktop{grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px}.aktext{grid-column:1 / -1}.akn .big{font-size:28px}.akrow{grid-template-columns:104px minmax(0,1fr) 14px;padding:7px 16px}.akwhy{padding:0 16px 10px 132px}.akrules{padding-left:36px;padding-right:16px}}
 .disc{width:100%;display:flex;align-items:center;gap:12px;min-height:48px;padding:10px 16px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--ink);font:600 14px/1.3 Barlow;text-align:left;cursor:pointer}
 .disc .chev{margin-left:auto;color:var(--muted);font:400 13px/1 Barlow}
 .disc:hover{background:var(--raised)}
@@ -777,6 +796,7 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 `;
 
 /** The phone header's icons: stroke glyphs that take the text colour (the same as NSPanel Companion's). */
+const SHOWN = 4; // Steps today: rows shown until Show all
 const BAR_ICONS = {
   menu: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -2157,6 +2177,14 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "dd-pick") { const i = v.lastIndexOf("|"); this._s.openDd = null; this._ddPick(v.slice(0, i), v.slice(i + 1)); }
     else if (act === "ask-mode" && this._draft) { const st = this._draft.settings; st.ask_mode = v; if (v === "fixed" && st.ask_fixed == null) st.ask_fixed = this._data?.ask?.fixed ?? st.mixing + st.floor_margin; this._render(); }
     else if (act === "goto-err") this._gotoErr();
+    else if (act === "ak-open") { const t = Number(v); this._set({ akOpen: this._s.akOpen === t ? null : t }); }
+    else if (act === "ak-all") this._set({ akAll: !this._s.akAll });
+    else if (act === "ak-dot") {
+      const t = Number(v), today = this._todaySteps(this._data?.ask?.adaptive || {}).reverse();
+      const far = today.findIndex((x) => x.t === t) >= SHOWN;
+      this._set({ akOpen: t, akAll: this._s.akAll || far });
+      this._root.getElementById?.(`akstep-${Math.round(t)}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
     else if (act === "loop") { const [n, mode] = v.split(":"); this._ws({ type: "underfloor_heating/loop/set", n: Number(n), mode }); }
     else if (act === "all-auto") this._ws({ type: "underfloor_heating/loops/auto" });
     else if (act === "pump-on") this._ws({ type: "underfloor_heating/pump/power_on" });
@@ -2567,23 +2595,69 @@ class UnderfloorHeatingPage extends HTMLElement {
     }
   }
 
-  _askSteps(ad) {
+  /** Today's Adaptive steps, oldest first, each with the value before it. */
+  _todaySteps(ad) {
     const day0 = new Date(); day0.setHours(0, 0, 0, 0);
     const all = ad.steps || [];
-    const rows = [];
-    all.forEach((x, i) => {
-      if (x.t * 1000 < day0.getTime()) return;
-      const prev = i ? all[i - 1].flow : null;
-      const dv = prev != null ? x.flow - prev : 0;
-      const sign = dv > 0 ? `+${dv}` : `−${-dv}`;
-      const [v, c] = x.kind === "start" ? [`${x.flow} °C`, ""]
-        : x.kind === "remembered" ? [`→ ${x.flow} °C`, dv > 0 ? "up" : ""]
-          : x.kind === "hold" ? [`holding ${x.flow} °C`, "ok"]
-            : ["ceiling", "lowest", "knob"].includes(x.kind) ? [`at ${x.flow} °C`, "warn"]
-              : dv ? [`${sign} → ${x.flow} °C`, dv > 0 ? "up" : ""] : [`${x.flow} °C`, ""];
-      rows.push(`<div class="akstep"><span class="t">${hhmm(x.t)}</span><span class="v ${c}">${esc(v)}</span><span class="why">${esc(x.why)}</span></div>`);
-    });
-    return rows.length ? rows.reverse().join("") : `<div class="row"><div class="grow small">No steps yet today.</div></div>`;
+    return all.map((x, i) => ({ ...x, prev: i ? all[i - 1].flow : null })).filter((x) => x.t * 1000 >= day0.getTime());
+  }
+
+  /** What a step did, and its colour: up (orange), down (ink), holding (green), remembered (blue). */
+  _stepLook(x) {
+    const dv = x.prev != null ? x.flow - x.prev : 0;
+    const sign = dv > 0 ? `+${dv}` : `−${-dv}`;
+    return x.kind === "start" ? [`${x.flow} °C`, ""]
+      : x.kind === "remembered" ? [`→ ${x.flow} °C`, "mem"]
+        : x.kind === "hold" ? [`holding ${x.flow} °C`, "ok"]
+          : ["ceiling", "lowest", "knob"].includes(x.kind) ? [`at ${x.flow} °C`, "warn"]
+            : dv ? [`${sign} → ${x.flow} °C`, dv > 0 ? "up" : ""] : [`${x.flow} °C`, ""];
+  }
+
+  /** The reason in a few words; the full sentence opens under the row. */
+  _askShort(x, ad) {
+    const lo = f1(ad.want - ad.close), hi = f1(ad.want + ad.close);
+    const fw = /Floor water (-?[\d.]+) °C/.exec(x.why)?.[1];
+    const open = /(\d+) open(?![a-z])/.exec(x.why)?.[1]; // "4 open", never the "3" of "Loops 1, 3 opened"
+    const rows = /at (\d+) checks in a row/.exec(x.why)?.[1];
+    switch (x.kind) {
+      case "start": return x.why.startsWith("Restarted") ? "restarted" : "started";
+      case "remembered": return open ? `${open} loops: remembered` : "remembered";
+      case "hold": return fw ? `held ${fw}` : "holding";
+      case "up": return fw ? `${fw} < ${lo}` : "stepped up";
+      case "down": return fw ? `${fw} > ${hi}${rows ? `, ${rows} checks` : ""}` : "stepped down";
+      case "ceiling": return fw ? `${fw} < ${lo}, at the most` : "at the most";
+      case "knob": return "turn the valve knob up";
+      case "lowest": return fw ? `${fw} > ${hi}, at the least` : "at the least";
+      default: return x.why.split(":")[0];
+    }
+  }
+
+  _askSteps(ad) {
+    const today = this._todaySteps(ad).reverse();
+    const all = !!this._s.akAll || today.length <= SHOWN;
+    const shown = all ? today : today.slice(0, SHOWN);
+    const head = `<div class="row akhead"><span class="lbl">Steps today</span>${today.length ? `<span class="aksum">${today.length <= SHOWN ? `${today.length} ${today.length === 1 ? "step" : "steps"}` : all ? `${today.length} steps` : `last ${SHOWN} of ${today.length}`}</span>` : ""}</div>`;
+    if (!today.length) return `${head}<div class="row"><div class="grow small">No steps yet today.</div></div>`;
+    const chev = `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`;
+    const rows = shown.map((x) => {
+      const [v, c] = this._stepLook(x);
+      const open = this._s.akOpen === x.t;
+      return `<div class="akstep" id="akstep-${Math.round(x.t)}"><button type="button" class="akrow" data-act="ak-open" data-v="${x.t}" aria-expanded="${open}">
+        <span class="tv"><span class="t">${hhmm(x.t)}</span><span class="v ${c}">${esc(v)}</span></span><span class="s">${esc(this._askShort(x, ad))}</span>${chev}</button>
+        ${open ? `<div class="akwhy">${esc(x.why)}</div>` : ""}</div>`;
+    }).join("");
+    const more = today.length > SHOWN ? `<div class="akmore"><button type="button" data-act="ak-all">${all ? `Show the last ${SHOWN}` : `Show all ${today.length}`}</button></div>` : "";
+    return head + rows + more;
+  }
+
+  /** Today's steps as dots on the Boiler asked line; a tap opens the step's row. */
+  _askDots(ad, w, y, H) {
+    if (!ad) return "";
+    return this._todaySteps(ad).filter((x) => x.t >= w.t0 && x.t <= w.t1).map((x) => {
+      const [v, c] = this._stepLook(x);
+      const on = this._s.akOpen === x.t;
+      return `<button type="button" class="akdot ${c}${on ? " on" : ""}" style="left:${(w.f(x.t) * 100).toFixed(2)}%;top:${((y(x.flow) / H) * 100).toFixed(2)}%" data-act="ak-dot" data-v="${x.t}" aria-label="${esc(`${hhmm(x.t)} ${v}: ${x.why}`)}"><i></i></button>`;
+    }).join("");
   }
 
   _askCard(d) {
@@ -2612,7 +2686,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       <div class="akn"><span class="lbl">Floor water</span><span class="big${shown == null ? "" : inBand ? " ok" : " off"}">${f1(shown)}<span class="unit">°C</span></span><span class="small">wanted ${+ad.want} ± ${ad.close} · ${ad.last != null ? `last ${Math.round(ad.check_s / 60)} min` : "now"}</span></div>
       <div class="aktext">${bar}<div class="aknow"><span class="${cls}">${pill}</span> ${text}</div>${ad.hot_water ? `<div class="small">Hot water for the taps now: the floor water dips, so these minutes are not counted.</div>` : ""}</div></div>`;
     return `<section>${title}<div class="band">${top}${this._askChart(ad)}
-      <div class="row akhead"><span class="lbl">Steps today</span></div>${this._askSteps(ad)}</div></section>`;
+      ${this._askSteps(ad)}</div></section>`;
   }
 
   _askChart(ad) {
@@ -2673,7 +2747,7 @@ class UnderfloorHeatingPage extends HTMLElement {
         const lines = keys.map((k) => draw(k, cur.pts[k], false)).join("");
         const empty = values.length ? "" : `<div class="ck-empty">${keys.length ? "No readings recorded here yet." : "Every line is hidden. Turn one on below."}</div>`;
         return `<div class="ck-p" style="height:${H}px">${ChartKit.ylabs(sc.ticks, P._deg)}
-          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${wantRect}${faint}${lines}</svg>${empty}</div>`;
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${wantRect}${faint}${lines}</svg>${values.length && !w.hidden.has("ask") ? this._askDots(ad, w, sc.y, H) : ""}${empty}</div>`;
       },
       legend: [{ id: "sup", label: "Supply", swc: "sw", sw: `background:${colour.sup}` }, { id: "ret", label: "Return", swc: "sw", sw: `background:${colour.ret}` },
         { id: "ask", label: "Boiler asked", swc: "sw dash", sw: "" },

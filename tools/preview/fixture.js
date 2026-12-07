@@ -103,7 +103,7 @@
     [at(3, 15), 40, "remembered", "Loops 1, 3 closed: 2 open, back to 40 °C, which held before"]].filter((x) => x[0] < now).map(([t, flow, kind, why]) => ({ t, flow, kind, why }));
   data.ask = { mode: "adaptive", flow: 40, fixed: 42, mixing: 38, adaptive: { phase: "holding", flow: 40, last: 29.3, above: 1, short_since: null, memory: { 2: 40, 4: 44 }, hot_water: true,
     next_at: now + 9 * 60, window: 29.2, steps, want: 29, close: 0.5, low: 35, high: 45, step: 2, check_s: 1200, down_checks: 2 } };
-  const askAt = (t) => { const h = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60; return h >= 2.5 && h < 2.95 ? 38 : 40; };
+  const askAt = (t) => { const h = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60; return h >= 2.5 && h < 3.25 ? 44 : 40; };
   const askPts = (start, end, step, cool) => {
     const out = [];
     for (let t = start + step * 60; t < end + step * 60; t += step * 60) { t = Math.min(t, end); const a = askAt(t) - (cool ? 2 : 0), i = t / 60; const sup = 29.1 + (a - 40) * 0.5 + 0.5 * Math.sin(i * 1.9) + 0.25 * Math.sin(i * 0.37); out.push({ t, sup: Math.round(sup * 10) / 10, ret: Math.round((sup - 3.2) * 10) / 10, ask: a, pump: false }); }
