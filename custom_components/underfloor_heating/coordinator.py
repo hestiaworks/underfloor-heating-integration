@@ -455,7 +455,8 @@ class UfhCoordinator:
         surface = {rid: _float(hass.states.get(r.floor_sensor)) for rid, r in cfg.rooms.items() if r.floor_sensor}
         demands, own, pending = self._area_demands(built, now)
         self.pass_demands = demands
-        wants, store.rooms, room_reasons = room_logic.room_wants(cfg, demands, store.rooms, now, today, built.keep_warm)
+        wants, store.rooms, room_reasons = room_logic.room_wants(cfg, demands, store.rooms, now, today, built.keep_warm,
+                                                                  self._prev_room_wants)
         for n, loop in cfg.loops.items():
             if loop.rooms and set(loop.rooms) <= built.keep_warm and n in room_reasons:
                 room_reasons[n] = f"{cfg.rooms[loop.rooms[0]].name} kept warm all season"

@@ -108,3 +108,12 @@ def test_keys_are_known():
 def test_pump_previous_is_not_safe():
     c = replace(cfg(), settings=replace(cfg().settings, pump_plug="switch.manifold_pump_plug"))
     assert "pump_power_on" in keys(run(cfg=c, plug_power_on="previous"))
+
+
+def test_an_always_open_loop_takes_no_place_in_the_standby_order():
+    """Order 2 → 1 → 3 → 4, two at once, 2 always open: 1 and 3 lead, only 4 stands by."""
+    c = cfg()
+    c = replace(c, loops={**c.loops, 2: replace(c.loops[2], always_open=True)})
+    lo = {n: T - 3600 for n in range(1, 7)}
+    lo[3] = T - 7 * DAY - 1
+    assert "standby_loop" not in keys(run(cfg=c, last_opened=lo))

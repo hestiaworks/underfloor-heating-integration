@@ -121,6 +121,7 @@ def now_payload(hass: HomeAssistant) -> dict[str, Any]:
             role = {shared[str(n)]["opener"]: "opens", shared[str(n)]["closer"]: "closes"}
         loops.append({
             "n": n, "name": loop.name, "valve_type": loop.valve_type, "relay": loop.relay,
+            "always_open": loop.always_open,
             "rooms": [{**rooms.get(r, {"id": r, "name": r}), "role": role.get(r)} for r in loop.rooms],
             "areas": [{"id": a, "name": names.get(a, a), "decided_by": d.payload()} for a, d in built.areas.get(n, [])],
             "valve": c.valves.get(n, "unknown"), "wanted": None if v is None else v.open,
@@ -506,6 +507,11 @@ def _validate(raw: dict) -> Config:
     for n, loop in cfg.loops.items():
         if loop.valve_type not in ("no", "nc"):
             raise _bad(f"{loop.name}: valve type must be normally open or normally closed", "loops", n, "valve_type")
+        if not isinstance(loop.always_open, bool):
+            raise _bad(f"{loop.name}: Always open must be on or off", "loops", n, "always_open")
+    m = cfg.settings.always_margin
+    if isinstance(m, bool) or not isinstance(m, (int, float)) or not 0.1 <= m <= 3:
+        raise _bad("Always-open loops close when the room is over its target by 0.1–3 °C", "settings", "always_margin")
     return cfg
 
 

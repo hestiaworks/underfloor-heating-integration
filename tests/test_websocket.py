@@ -39,6 +39,7 @@ async def test_subscribe_payload_shape(hass, ufh, hass_ws_client):
     assert [l["n"] for l in p["loops"]] == [1, 2, 3, 4, 5, 6]
     loop2 = p["loops"][1]
     assert (loop2["valve"], loop2["mode"], loop2["controllable"]) == ("closed", "manual", False)
+    assert loop2["always_open"] is False
     assert p["manifold"]["supply"] == 38.0 and p["manifold"]["delta"] == 6.0
     assert p["boiler"] == {"linked": False}
 
@@ -491,3 +492,25 @@ async def test_hours_compare_with_the_same_hours_on_a_day_picked(hass, ufh, hass
     # The day these hours end on is not an earlier one.
     await fails(client, 4, "ask/chart", hours=6, compare="custom", compare_start=today.isoformat(), compare_end=today.isoformat())
     await fails(client, 5, "chart", span="24h", compare="custom")
+
+
+async def test_always_open_is_saved_and_checked(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    cfg["loops"]["6"]["always_open"] = "yes"
+    err = await fails(client, 2, "settings/save", config=cfg)
+    assert err["code"] == "invalid:loops.6.always_open" and "always open" in err["message"].lower()
+    cfg["loops"]["6"]["always_open"] = True
+    saved = await ask(client, 3, "settings/save", config=cfg)
+    assert saved["loops"]["6"]["always_open"] is True
+
+
+async def test_always_margin_is_0_1_to_3(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    for i, bad in enumerate((0, 3.5, True)):
+        err = await fails(client, 2 + i, "settings/save", config={**cfg, "settings": {**cfg["settings"], "always_margin": bad}})
+        assert err["code"] == "invalid:settings.always_margin"
+        assert bad is True or "over its target" in err["message"]  # a yes/no is refused as not a number
+    saved = await ask(client, 9, "settings/save", config={**cfg, "settings": {**cfg["settings"], "always_margin": 1}})
+    assert saved["settings"]["always_margin"] == 1

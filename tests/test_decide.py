@@ -203,3 +203,13 @@ def test_without_the_owners_change_room_logic_still_waits():
     s = states(open_=False, changed=T - 10 * 60)
     v = decide(cfg(), s, OK, inputs(wants={1: True}, prev_room_wants={1: False}), AUTO)[1]
     assert not v.open and not v.skipped
+
+
+def test_an_always_open_loop_held_closed_by_hand_stays_closed_and_rests_out_of_season():
+    """The always-open loop's wish comes from room logic: a hand hold and the season still come first."""
+    c = cfg()
+    c = replace(c, loops={**c.loops, 1: replace(c.loops[1], always_open=True)})
+    v = decide(c, states(hold=False), OK, inputs(wants={1: True}), AUTO)
+    assert not v[1].open and v[1].rule == "hold"
+    v = decide(c, states(), OK, inputs(season=False, wants={1: True}), AUTO)
+    assert v[1].rule == "season"

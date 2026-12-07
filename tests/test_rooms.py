@@ -110,3 +110,63 @@ def test_stale_demand_closes_after_minimum():
     assert fresh(old["bathroom"], T) is None
     w, _, why = room_wants(cfg(), old, {}, T, "2026-11-28")
     assert w[6] is False and "not heard from room thermostat" in why[6].lower()
+
+
+# 0.7.0: a loop that is always open in the heating season (the Living Room's window side).
+
+def always(n=2, rotate=False, margin=0.5):
+    c = cfg(rotate=rotate)
+    loops = dict(c.loops)
+    loops[n] = replace(loops[n], always_open=True)
+    return replace(c, loops=loops, settings=replace(c.settings, always_margin=margin))
+
+
+def test_an_always_open_loop_opens_with_the_room_at_target():
+    w, _, why = room_wants(always(), {"living_room": d("living_room", 21.5, 21.5, on=False)}, {}, T, "2026-11-28")
+    assert w[2] is True and why[2] == "Always open in the heating season"
+    assert (w[1], w[3], w[4]) == (False, False, False)
+
+
+def test_an_always_open_loop_with_no_word_from_the_room_stays_open():
+    w, _, _ = room_wants(always(), {}, {}, T, "2026-11-28")
+    assert w[2] is True and w[1] is False
+
+
+def test_an_always_open_loop_takes_no_place_in_the_order():
+    w, _, why = room_wants(always(), {"living_room": d("living_room", 20.9, 21.5)}, {}, T, "2026-11-28")
+    assert (w[2], w[1], w[3], w[4]) == (True, True, True, False)
+    assert "1 → 3 → 4" in why[1]
+
+
+def test_an_always_open_loop_closes_over_the_margin_and_reopens_at_target():
+    c = always()
+    w, _, why = room_wants(c, {"living_room": d("living_room", 22.1, 21.5, on=False)}, {}, T, "2026-11-28")
+    assert w[2] is False and "0.6 °C over target" in why[2] and "0.5 °C margin" in why[2]
+    w, _, why = room_wants(c, {"living_room": d("living_room", 21.7, 21.5, on=False)}, {}, T, "2026-11-28", prev={2: False})
+    assert w[2] is False and "reopens at target" in why[2]
+    w, _, _ = room_wants(c, {"living_room": d("living_room", 21.5, 21.5, on=False)}, {}, T, "2026-11-28", prev={2: False})
+    assert w[2] is True
+    w, _, _ = room_wants(c, {"living_room": d("living_room", 21.9, 21.5, on=False)}, {}, T, "2026-11-28", prev={2: True})
+    assert w[2] is True  # still within the margin
+
+
+def test_the_margin_is_the_setting():
+    w, _, _ = room_wants(always(margin=1.0), {"living_room": d("living_room", 22.1, 21.5, on=False)}, {}, T, "2026-11-28")
+    assert w[2] is True
+
+
+def test_rotation_skips_an_always_open_loop():
+    c = always(rotate=True)
+    _, st, _ = room_wants(c, {"living_room": d("living_room", 20.9, 21.5)}, {}, T, "2026-11-28")
+    tomorrow = {"living_room": d("living_room", 20.9, 21.5, at=T + 24 * H)}
+    w, _, _ = room_wants(c, tomorrow, st, T + 24 * H, "2026-11-29")
+    assert [n for n in (1, 2, 3, 4) if w[n]] == [2, 3, 4]  # 1 → 3 → 4 shifted to 3 → 4 → 1, plus 2
+
+
+def test_an_always_open_shared_loop_closes_when_its_warmest_room_is_over_the_margin():
+    c = always(n=5)
+    cool = {r: d(r, 21.0, 21.0, on=False) for r in ("entryway", "toilet", "utility")}
+    w, _, _ = room_wants(c, cool, {}, T, "2026-11-28")
+    assert w[5] is True
+    w, _, _ = room_wants(c, {**cool, "toilet": d("toilet", 21.6, 21.0, on=False)}, {}, T, "2026-11-28")
+    assert w[5] is False

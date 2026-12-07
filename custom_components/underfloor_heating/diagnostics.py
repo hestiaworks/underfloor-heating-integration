@@ -79,9 +79,10 @@ def evaluate(now: float, cfg: Config, supply: float | None, guard: Guard, valves
                                "Resumes when the window closes. Frost protection still applies."))
             break
     for room in cfg.rooms.values():
-        if len(room.order) < 2:
+        order = [m for m in room.order if m in cfg.loops and not cfg.loops[m].always_open]
+        if len(order) < 2:
             continue
-        for n in room.order[room.most_open:]:
+        for n in order[room.most_open:]:
             last = last_opened.get(n)
             if controllable.get(n) and (last is None or now - last > STANDBY_S):
                 out.append(Problem("standby_loop", "info", f"{cfg.loops[n].name} has not opened for 7 days",

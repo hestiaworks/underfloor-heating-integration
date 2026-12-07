@@ -4,6 +4,9 @@
 - A room with several loops: the first `most_open` in its order open; the next is
   added after the room stays `add_below` °C behind for `add_after_s`; extras
   close first, one at a time, once it is back within `add_below`.
+- A loop always open in the heating season: open, unless its (warmest) room is more than
+  `always_margin` over target; then closed until that room is back at target. It takes no
+  place in its room's order, so the room's other loops share "most loops open at once".
 - A loop shared by several rooms: the opening room opens it while below target,
   the closing room closes it at target, any room over its target by the margin
   closes it early. A kept-warm member keeps it open; only the margin closes it then.
@@ -112,8 +115,25 @@ def shared_wants(sh: Shared, rooms: list[Room], demands: dict[str, Demand], now:
     return False, f"{names[opener]} at target", opener, closer
 
 
+def _always(cfg: Config, n: int, rooms: list[Room], demands: dict[str, Demand], now: float,
+            prev: dict[int, bool | None]) -> tuple[bool, str]:
+    margin = cfg.settings.always_margin
+    over = []
+    for r in rooms:
+        d = fresh(demands.get(r.id), now)
+        if d is not None and d.temperature is not None and d.target is not None:
+            over.append((d.temperature - d.target, r.name))
+    if over:
+        delta, name = max(over)
+        if delta > margin:
+            return False, f"{name} {delta:.1f} °C over target, more than the {margin:g} °C margin · reopens at target"
+        if prev.get(n) is False and delta > 0:
+            return False, f"{name} {delta:.1f} °C over target · reopens at target"
+    return True, "Always open in the heating season"
+
+
 def room_wants(cfg: Config, demands: dict[str, Demand], states: dict[str, RoomState], now: float, today: str,
-               keep: frozenset[str] | set[str] = frozenset()
+               keep: frozenset[str] | set[str] = frozenset(), prev: dict[int, bool | None] | None = None
                ) -> tuple[dict[int, bool | None], dict[str, RoomState], dict[int, str]]:
     wants: dict[int, bool | None] = {}
     reasons: dict[int, str] = {}
@@ -123,6 +143,9 @@ def room_wants(cfg: Config, demands: dict[str, Demand], states: dict[str, RoomSt
         rooms = [cfg.rooms[r] for r in loop.rooms if r in cfg.rooms]
         if not rooms:
             wants[n] = None
+            continue
+        if loop.always_open:
+            wants[n], reasons[n] = _always(cfg, n, rooms, demands, now, prev or {})
             continue
         if len(rooms) >= 2:
             want, why, _, _ = shared_wants(cfg.shared.get(n) or Shared(n), rooms, demands, now, keep)
@@ -135,8 +158,9 @@ def room_wants(cfg: Config, demands: dict[str, Demand], states: dict[str, RoomSt
             if room.id in done:
                 continue
             done.add(room.id)
-            # A shared loop is decided by its rooms together: it takes no place in this room's order.
-            own = [m for m in room.order if len(cfg.loops[m].rooms) < 2]
+            # A shared loop is decided by its rooms together, an always-open loop on its own:
+            # neither takes a place in this room's order.
+            own = [m for m in room.order if len(cfg.loops[m].rooms) < 2 and not cfg.loops[m].always_open]
             if not own:
                 continue
             mine = replace(room, order=own, most_open=min(max(room.most_open, 1), len(own)))

@@ -46,6 +46,7 @@ class Loop:
     valve_type: Literal["no", "nc"] = DEFAULT_VALVE_TYPE
     rooms: list[str] = field(default_factory=list)  # before areas: room ids; kept unused once areas are saved
     areas: list[str] = field(default_factory=list)  # Home Assistant area ids the loop heats
+    always_open: bool = False  # open all heating season; only a room clearly over target closes it
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,7 @@ class Settings:
     add_below: float = ADD_BELOW
     add_after_s: float = ADD_AFTER_S
     rotate: bool = False
+    always_margin: float = 0.5  # an always-open loop closes when its room is this far over target
     window_pause: bool = True  # pause floor loops while a window is open
     window_delay_s: float = WINDOW_DELAY_S
     surface_limit: bool = False  # needs a floor sensor; off by default
