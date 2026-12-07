@@ -59,6 +59,7 @@ class AdState:
     above: int = 0  # checks above the band in a row
     short_since: float | None = None  # first check below the band at the most it may ask
     memory: dict[str, float] = field(default_factory=dict)  # number of open loops → a value that held
+    memory_want: float | None = None  # the floor water wanted when those values held
     loops: tuple[int, ...] = ()  # the loops open at the last pass
     steps: tuple[Step, ...] = field(default_factory=tuple)
 
@@ -104,16 +105,18 @@ def _key(loops: tuple[int, ...] | list[int]) -> str:
     return str(len(loops))
 
 
+def start_for(st: AdState, a: Adaptive, loops: tuple[int, ...] | list[int]) -> tuple[float, bool]:
+    """Where to start for this many open loops: (value, True) when it is a remembered one."""
+    mem = st.memory.get(_key(loops))
+    return (clamp(mem, a), True) if mem is not None else (clamp(a.start, a), False)
+
+
 def opened(st: AdState, a: Adaptive, now: float, why: str, loops: tuple[int, ...] = ()) -> AdState:
     """The first loop opened: the value remembered for this many open loops, else the starting point."""
-    mem = st.memory.get(_key(loops))
-    flow = clamp(mem if mem is not None else a.start, a)
+    flow, remembered = start_for(st, a, loops)
     st = replace(st, flow=flow, phase="settling", last_check=now, calm_from=now + SETTLE_S,
                  sum=0.0, secs=0.0, above=0, short_since=None, loops=tuple(loops))
-    if mem is not None:
-        return replace(st, steps=_log(st, now, "remembered", f"{why}: {_g(flow)} °C, which held before "
-                                                             f"with {len(loops)} open"))
-    return replace(st, steps=_log(st, now, "start", why))
+    return replace(st, steps=_log(st, now, "remembered" if remembered else "start", why))
 
 
 def closed(st: AdState) -> AdState:
@@ -208,7 +211,7 @@ def check(st: AdState, a: Adaptive, now: float) -> AdState:
         return replace(st, steps=_log(st, now, "down", f"{w}, above {_g(hi)}{checks}"))
 
     # Inside the band: keep it, and remember it for this many open loops.
-    st = replace(st, above=0, memory={**st.memory, _key(st.loops): flow})
+    st = replace(st, above=0, memory={**st.memory, _key(st.loops): flow}, memory_want=a.want)
     if st.phase != "holding":
         st = replace(st, phase="holding")
         st = replace(st, steps=_log(st, now, "hold", f"{w}, within {_g(lo)}–{_g(hi)}"))
@@ -216,7 +219,10 @@ def check(st: AdState, a: Adaptive, now: float) -> AdState:
 
 
 def settings_changed(st: AdState, a: Adaptive) -> AdState:
-    """New limits: keep the asked value inside them."""
+    """New limits: keep the asked value inside them. A new floor water wanted makes the
+    remembered values wrong: they are forgotten."""
+    if st.memory_want is not None and st.memory_want != a.want:
+        st = replace(st, memory={}, memory_want=None)
     if st.flow is None:
         return st
     return replace(st, flow=clamp(st.flow, a))

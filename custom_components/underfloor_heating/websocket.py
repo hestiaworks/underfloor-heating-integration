@@ -86,7 +86,7 @@ def room_info(hass: HomeAssistant, cfg: Config, linked: bool, targets: dict[str,
 
 _LABELS = {"ask_want": "Floor water wanted", "ask_close": "Close enough", "ask_start": "Start at",
            "ask_min": "Never ask less than", "ask_max": "Never ask more than", "ask_step": "Step",
-           "ask_check_s": "Check every", "ask_lower_s": "Try lower every", "ask_gain": "A step up must add at least"}
+           "ask_check_s": "Check every", "ask_down_checks": "Step down after"}
 
 
 def ask_payload(store, c) -> dict[str, Any]:
@@ -487,8 +487,8 @@ def _validate(raw: dict) -> Config:
     num("ask_start", s.ask_min, s.ask_max, f"Start at must be between {s.ask_min:g} and {s.ask_max:g} °C")
     num("ask_step", 0.5, 10, "Step must be 0.5–10 °C")
     num("ask_check_s", 300, 7200, "Check every must be 5–120 min")
-    num("ask_lower_s", 1800, 86400, "Try lower every must be 30 min to 24 h")
-    num("ask_gain", 0.05, 3, "A step up must add 0.05–3 °C")
+    if isinstance(s.ask_down_checks, bool) or not isinstance(s.ask_down_checks, int) or not 1 <= s.ask_down_checks <= 6:
+        raise _bad("Step down after must be 1–6 checks", "settings", "ask_down_checks")
     if not 1 <= s.floor_margin <= 10:
         raise _bad("The margin above the mixing valve must be 1–10 °C", "settings", "floor_margin")
     if not s.guard_warn > s.mixing:

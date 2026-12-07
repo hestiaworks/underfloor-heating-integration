@@ -323,6 +323,17 @@ async def test_adaptive_forgets_when_every_loop_closes_and_on_a_mode_change(hass
     await hass.async_block_till_done()
     assert c.ad_state().flow == 46
     assert c.ad_state().steps[-1].why.startswith("Loop 1") and "opened: started at 46" in c.ad_state().steps[-1].why
+
+    # A value remembered for one open loop is what the step says it started at.
+    for loop in (1,):
+        await c.set_loop(loop, "closed")
+    await hass.async_block_till_done()
+    runtime.store.ask["adaptive"] = {**c.ad_state().to_dict(), "memory": {"1": 44}}
+    await c.set_loop(1, "open")
+    await hass.async_block_till_done()
+    last = c.ad_state().steps[-1]
+    assert c.ad_state().flow == 44 and last.kind == "remembered"
+    assert "opened: started at 44 °C, which held before with 1 open" in last.why
     runtime.store.config = replace(runtime.store.config, settings=replace(runtime.store.config.settings, ask_mode="fixed"))
     c.config_changed()
     await hass.async_block_till_done()
@@ -339,12 +350,16 @@ async def test_adaptive_hears_loops_opening_while_others_stay_open(hass, house, 
     await c.evaluate("test")
     loops = c.ad_state().loops
     assert loops and 1 not in loops
-    runtime.store.ask["adaptive"] = {**c.ad_state().to_dict(), "phase": "valve_limit", "blocked_until": 9e12, "limit_at": 34.0}
+    # A value that held before with one more loop open: asked at once when loop 1 opens.
+    runtime.store.ask["adaptive"] = {**c.ad_state().to_dict(), "memory": {str(len(loops) + 1): 44}}
     await c.set_loop(1, "open")
     await hass.async_block_till_done()
     st = c.ad_state()
-    assert 1 in st.loops and st.phase == "changed" and st.blocked_until is None
-    assert st.steps[-1].kind == "changed" and st.steps[-1].why.startswith("Loop 1 opened")
+    assert 1 in st.loops and st.flow == 44
+    assert st.steps[-1].kind == "remembered" and st.steps[-1].why.startswith("Loop 1 opened")
+    info = c.ad_info()
+    assert info["down_checks"] == 2 and info["memory"] == {str(len(loops) + 1): 44}
+    assert "gain" not in info and "lower_s" not in info and info["hot_water"] is False
 
 
 async def test_adaptive_starts_afresh_after_a_restart_and_drops_learned_data(hass, house, ufh):
@@ -356,3 +371,16 @@ async def test_adaptive_starts_afresh_after_a_restart_and_drops_learned_data(has
     assert "levels" not in runtime.store.ask and "decision" not in runtime.store.ask
     assert c.ad_state().flow == 46  # the first pass opened it again at the start
     assert c.ad_state().steps[-1].why == "Restarted: started again at 46 °C"  # no loop moved
+
+
+
+async def test_a_restart_starts_from_the_value_remembered_for_the_open_loops(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    await c.evaluate("test")
+    n = len(c.ad_state().loops)
+    runtime.store.ask = {"adaptive": {"flow": 40, "phase": "holding", "memory": {str(n): 44}, "memory_want": 29}}
+    await c.async_start()
+    assert c.ad_state().flow == 44
+    assert c.ad_state().steps[-1].why == f"Restarted: started again at 44 °C, which held before with {n} open"

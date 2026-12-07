@@ -105,8 +105,7 @@ class Settings:
     ask_max: float = 55
     ask_step: float = 2
     ask_check_s: float = 1200
-    ask_lower_s: float = 7200
-    ask_gain: float = 0.3
+    ask_down_checks: int = 2  # checks above the band in a row before one step down
     guard_warn: float = MIXING + GUARD_WARN_MARGIN
     guard_cut: float = MIXING + GUARD_CUT_MARGIN
     add_below: float = ADD_BELOW

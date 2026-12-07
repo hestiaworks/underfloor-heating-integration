@@ -260,8 +260,9 @@ async def test_ask_settings_validated(hass, ufh, hass_ws_client):
     cfg = await ask(client, 1, "settings/get")
     cases = (("ask_mode", "guess", "Adaptive"), ("ask_max", 38, "more than"), ("ask_fixed", 99, "fixed"),
              ("ask_want", 45, "wanted"), ("ask_min", 60, "less than"), ("ask_start", 30, "start at"),
-             ("ask_step", 0, "step"), ("ask_check_s", 60, "check every"), ("ask_lower_s", 60, "try lower"),
-             ("ask_gain", 5, "must add"), ("ask_close", True, "close enough"))
+             ("ask_step", 0, "step"), ("ask_check_s", 60, "check every"), ("ask_down_checks", 0, "step down after"),
+             ("ask_down_checks", 7, "step down after"), ("ask_down_checks", 2.5, "step down after"),
+             ("ask_down_checks", True, "step down after"), ("ask_close", True, "close enough"))
     for i, (field, bad, word) in enumerate(cases):
         broken = {**cfg, "settings": {**cfg["settings"], field: bad, **({"ask_mode": "fixed"} if field == "ask_fixed" else {})}}
         err = await fails(client, 2 + i, "settings/save", config=broken)
@@ -274,7 +275,21 @@ async def test_an_old_store_on_automatic_becomes_adaptive_from_its_own_valve():
     cfg = Config.from_dict({"settings": {"ask_mode": "auto", "ask_days": 3, "mixing": 32, "ask_max": 45}})
     s = cfg.settings
     assert (s.ask_mode, s.ask_want, s.ask_start, s.ask_min, s.ask_max) == ("adaptive", 29, 40, 35, 45)
-    assert (s.ask_close, s.ask_step, s.ask_check_s, s.ask_lower_s, s.ask_gain) == (0.5, 2, 1200, 7200, 0.3)
+    assert (s.ask_close, s.ask_step, s.ask_check_s, s.ask_down_checks) == (0.5, 2, 1200, 2)
+
+
+async def test_an_old_store_with_the_removed_adaptive_settings_still_loads():
+    """0.7.0 dropped Try lower every and A step up must add at least."""
+    from custom_components.underfloor_heating.model import Config
+    s = Config.from_dict({"settings": {"ask_lower_s": 7200, "ask_gain": 0.3, "mixing": 32}}).settings
+    assert s.ask_down_checks == 2 and not hasattr(s, "ask_gain") and not hasattr(s, "ask_lower_s")
+
+
+async def test_step_down_after_saves(hass, ufh, hass_ws_client):
+    client = await hass_ws_client(hass)
+    cfg = await ask(client, 1, "settings/get")
+    await ask(client, 2, "settings/save", config={**cfg, "settings": {**cfg["settings"], "ask_down_checks": 3}})
+    assert (await ask(client, 3, "settings/get"))["settings"]["ask_down_checks"] == 3
 
 
 async def test_stale_fixed_value_does_not_block_automatic(hass, ufh, hass_ws_client):

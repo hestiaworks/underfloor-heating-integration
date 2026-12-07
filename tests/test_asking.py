@@ -18,6 +18,7 @@ from custom_components.underfloor_heating.asking import (
     hot_water_ended,
     loops_changed,
     opened,
+    settings_changed,
 )
 
 A = Adaptive(want=29, close=0.5, start=40, low=35, high=45, step=2, check_s=1200, down_checks=2)
@@ -219,3 +220,11 @@ def test_an_old_valve_limit_state_loads_as_holding():
     assert old.flow == 42 and old.phase == "holding"
     assert AdState.from_dict({"flow": None, "phase": "lower"}).phase == "idle"
     assert AdState.from_dict({"flow": 40, "memory": {"2": 40, "x": "bad"}}).memory == {"2": 40}
+
+
+def test_a_new_floor_water_wanted_forgets_the_remembered_values():
+    st, t = started()
+    st, t = run(st, 29.0, 25, t)
+    assert st.memory == {"2": 40}
+    assert settings_changed(st, replace(A, high=50)).memory == {"2": 40}
+    assert settings_changed(st, replace(A, want=30)).memory == {}

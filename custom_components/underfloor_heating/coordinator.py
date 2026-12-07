@@ -691,7 +691,7 @@ class UfhCoordinator:
     def adaptive(self) -> Adaptive:
         s = self.store.config.settings
         return Adaptive(s.ask_want, s.ask_close, s.ask_start, s.ask_min, s.ask_max, s.ask_step,
-                        s.ask_check_s, s.ask_lower_s, s.ask_gain)
+                        s.ask_check_s, s.ask_down_checks)
 
     def ad_state(self) -> AdState:
         return AdState.from_dict(self.store.ask.get("adaptive"))
@@ -759,14 +759,15 @@ class UfhCoordinator:
                 n = open_loops[0]
                 name = self.store.config.loops[n].name
                 who = f"Loop {n}" + (f" · {name}" if name and name != f"Loop {n}" else "")
-                start = asking.clamp(a.start, a)
+                start, remembered = asking.start_for(st, a, open_loops)
+                held = f", which held before with {len(open_loops)} open" if remembered else ""
                 # The first pass after a start: the loops were already open; Adaptive starts afresh.
-                why = (f"Restarted: started again at {start:g} °C" if prev_at is None
-                       else f"{who} opened: started at {start:g} °C")
+                why = (f"Restarted: started again at {start:g} °C{held}" if prev_at is None
+                       else f"{who} opened: started at {start:g} °C{held}")
                 st = asking.opened(st, a, now, why, tuple(open_loops))
             else:
                 if tuple(open_loops) != st.loops:
-                    st = asking.loops_changed(st, now, tuple(open_loops), self._loops_why(st.loops, open_loops))
+                    st = asking.loops_changed(st, a, now, tuple(open_loops), self._loops_why(st.loops, open_loops))
                 pump_ok = not s.pump_plug or self.pump_on is True
                 counting = (any(v == "open" for v in self.valves.values()) and pump_ok and self.exercise is None
                             and self.request_at is not None and self.request_flow == st.flow)
@@ -783,12 +784,13 @@ class UfhCoordinator:
     def ad_info(self) -> dict[str, Any]:
         s = self.store.config.settings
         a, st = self.adaptive(), self.ad_state()
-        return {"phase": st.phase, "flow": st.flow, "last": st.last, "held_since": st.held_since,
-                "blocked_until": st.blocked_until, "next_at": asking.next_at(st, a),
+        return {"phase": st.phase, "flow": st.flow, "last": st.last, "next_at": asking.next_at(st, a),
+                "above": st.above, "short_since": st.short_since, "memory": dict(st.memory),
+                "hot_water": False,
                 "window": round(st.sum / st.secs, 2) if st.secs else None,
                 "steps": [asdict(x) for x in st.steps], "want": s.ask_want, "close": s.ask_close,
                 "low": s.ask_min, "high": s.ask_max, "step": s.ask_step, "check_s": s.ask_check_s,
-                "lower_s": s.ask_lower_s, "gain": s.ask_gain}
+                "down_checks": s.ask_down_checks}
 
     async def _floor_minimum(self, now: float, guard: Guard) -> None:
         self._adapt(now, guard)
