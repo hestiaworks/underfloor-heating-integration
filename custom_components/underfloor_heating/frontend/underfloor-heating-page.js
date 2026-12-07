@@ -142,32 +142,25 @@ section{min-width:0}
 .akhead{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .aksum{font:400 12px/1 Barlow;color:var(--muted)}
 .akstep{border-top:1px solid var(--line)}
-.akrow{display:grid;grid-template-columns:112px minmax(0,1fr) 14px;gap:12px;align-items:center;width:100%;min-height:48px;padding:7px 20px;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;font:inherit}
-.akrow:hover{background:rgba(127,127,127,.06)}
+.akrow{display:grid;grid-template-columns:196px minmax(0,1fr);gap:14px;align-items:baseline;width:100%;min-height:40px;padding:9px 20px;border:0;background:transparent;color:var(--ink);text-align:left;cursor:default;font:inherit}
 .akrow:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.akrow .tv{display:flex;flex-direction:column;gap:1px;min-width:0}
-.akrow .t{font:500 11px/1.3 'Roboto Mono',monospace;color:var(--muted)}
-.akrow .v{font:700 14px/1.3 Barlow;font-variant-numeric:tabular-nums;white-space:nowrap}
-.akrow .s{font:400 13px/1.4 Barlow;color:var(--ink);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.akrow svg{transition:transform .15s}
+.akrow .tv{display:flex;align-items:baseline;gap:14px;min-width:0}
+.akrow .t{font:500 13px/1.4 'Roboto Mono',monospace;color:var(--muted);width:44px;flex:none}
+.akrow .v{font:700 14px/1.4 Barlow;font-variant-numeric:tabular-nums;white-space:nowrap}
+.akrow .s{display:none}
+.akrow .f{font:400 13px/1.45 Barlow;color:var(--muted)}
+.akrow svg{display:none;transition:transform .15s}
 .akrow[aria-expanded="true"] svg{transform:rotate(180deg)}
 .akrow .v.ok{color:var(--ok)}
 .akrow .v.up,.akrow .v.warn{color:var(--pending)}
 .akrow .v.mem{color:var(--c-return)}
-.akwhy{padding:0 20px 10px 144px;font:400 13px/1.45 Barlow;color:var(--muted)}
+.akwhy{display:none;padding:0 16px 10px 132px;font:400 13px/1.45 Barlow;color:var(--muted)}
 .akmore{display:flex;justify-content:flex-end;border-top:1px solid var(--line);padding:2px 8px}
 .akmore button{min-height:44px;padding:0 12px;border:0;background:transparent;color:var(--accent-ink);font:600 13px/1 Barlow;cursor:pointer}
-.akdot{position:absolute;z-index:4;width:24px;height:24px;margin:-12px 0 0 -12px;padding:0;border:0;background:transparent;cursor:pointer;display:grid;place-items:center}
-.akdot i{display:block;width:8px;height:8px;border-radius:50%;background:var(--c-set);box-shadow:0 0 0 2px var(--surface)}
-.akdot.ok i{background:var(--ok)}
-.akdot.up i,.akdot.warn i{background:var(--pending)}
-.akdot.mem i{background:var(--c-return)}
-.akdot.on i{width:12px;height:12px;box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--accent-ink)}
-.akdot:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .akgroup{border-top:1px solid var(--line);min-height:36px;padding-top:14px}
 .akrules{margin:0;padding:4px 20px 16px 44px;display:flex;flex-direction:column;gap:8px;font:400 14px/1.5 Barlow}
 .akrules li::marker{color:var(--accent);font-weight:600}
-@container page (max-width:760px){.aktop{grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px}.aktext{grid-column:1 / -1}.akn .big{font-size:28px}.akrow{grid-template-columns:104px minmax(0,1fr) 14px;padding:7px 16px}.akwhy{padding:0 16px 10px 132px}.akrules{padding-left:36px;padding-right:16px}}
+@container page (max-width:760px){.aktop{grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px}.aktext{grid-column:1 / -1}.akn .big{font-size:28px}.akrow{grid-template-columns:104px minmax(0,1fr) 14px;gap:12px;align-items:center;min-height:48px;padding:7px 16px;cursor:pointer}.akrow:hover{background:rgba(127,127,127,.06)}.akrow .tv{flex-direction:column;align-items:flex-start;gap:1px}.akrow .t{font-size:11px;line-height:1.3;width:auto}.akrow .v{line-height:1.3}.akrow .s{display:block;font:400 13px/1.4 Barlow;color:var(--ink);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.akrow .f{display:none}.akrow svg{display:block}.akwhy{display:block}.akrules{padding-left:36px;padding-right:16px}}
 .disc{width:100%;display:flex;align-items:center;gap:12px;min-height:48px;padding:10px 16px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--ink);font:600 14px/1.3 Barlow;text-align:left;cursor:pointer}
 .disc .chev{margin-left:auto;color:var(--muted);font:400 13px/1 Barlow}
 .disc:hover{background:var(--raised)}
@@ -2179,12 +2172,6 @@ class UnderfloorHeatingPage extends HTMLElement {
     else if (act === "goto-err") this._gotoErr();
     else if (act === "ak-open") { const t = Number(v); this._set({ akOpen: this._s.akOpen === t ? null : t }); }
     else if (act === "ak-all") this._set({ akAll: !this._s.akAll });
-    else if (act === "ak-dot") {
-      const t = Number(v), today = this._todaySteps(this._data?.ask?.adaptive || {}).reverse();
-      const far = today.findIndex((x) => x.t === t) >= SHOWN;
-      this._set({ akOpen: t, akAll: this._s.akAll || far });
-      this._root.getElementById?.(`akstep-${Math.round(t)}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
     else if (act === "loop") { const [n, mode] = v.split(":"); this._ws({ type: "underfloor_heating/loop/set", n: Number(n), mode }); }
     else if (act === "all-auto") this._ws({ type: "underfloor_heating/loops/auto" });
     else if (act === "pump-on") this._ws({ type: "underfloor_heating/pump/power_on" });
@@ -2643,21 +2630,11 @@ class UnderfloorHeatingPage extends HTMLElement {
       const [v, c] = this._stepLook(x);
       const open = this._s.akOpen === x.t;
       return `<div class="akstep" id="akstep-${Math.round(x.t)}"><button type="button" class="akrow" data-act="ak-open" data-v="${x.t}" aria-expanded="${open}">
-        <span class="tv"><span class="t">${hhmm(x.t)}</span><span class="v ${c}">${esc(v)}</span></span><span class="s">${esc(this._askShort(x, ad))}</span>${chev}</button>
+        <span class="tv"><span class="t">${hhmm(x.t)}</span><span class="v ${c}">${esc(v)}</span></span><span class="s">${esc(this._askShort(x, ad))}</span><span class="f">${esc(x.why)}</span>${chev}</button>
         ${open ? `<div class="akwhy">${esc(x.why)}</div>` : ""}</div>`;
     }).join("");
     const more = today.length > SHOWN ? `<div class="akmore"><button type="button" data-act="ak-all">${all ? `Show the last ${SHOWN}` : `Show all ${today.length}`}</button></div>` : "";
     return head + rows + more;
-  }
-
-  /** Today's steps as dots on the Boiler asked line; a tap opens the step's row. */
-  _askDots(ad, w, y, H) {
-    if (!ad) return "";
-    return this._todaySteps(ad).filter((x) => x.t >= w.t0 && x.t <= w.t1).map((x) => {
-      const [v, c] = this._stepLook(x);
-      const on = this._s.akOpen === x.t;
-      return `<button type="button" class="akdot ${c}${on ? " on" : ""}" style="left:${(w.f(x.t) * 100).toFixed(2)}%;top:${((y(x.flow) / H) * 100).toFixed(2)}%" data-act="ak-dot" data-v="${x.t}" aria-label="${esc(`${hhmm(x.t)} ${v}: ${x.why}`)}"><i></i></button>`;
-    }).join("");
   }
 
   _askCard(d) {
@@ -2747,7 +2724,7 @@ class UnderfloorHeatingPage extends HTMLElement {
         const lines = keys.map((k) => draw(k, cur.pts[k], false)).join("");
         const empty = values.length ? "" : `<div class="ck-empty">${keys.length ? "No readings recorded here yet." : "Every line is hidden. Turn one on below."}</div>`;
         return `<div class="ck-p" style="height:${H}px">${ChartKit.ylabs(sc.ticks, P._deg)}
-          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${wantRect}${faint}${lines}</svg>${values.length && !w.hidden.has("ask") ? this._askDots(ad, w, sc.y, H) : ""}${empty}</div>`;
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${wantRect}${faint}${lines}</svg>${empty}</div>`;
       },
       legend: [{ id: "sup", label: "Supply", swc: "sw", sw: `background:${colour.sup}` }, { id: "ret", label: "Return", swc: "sw", sw: `background:${colour.ret}` },
         { id: "ask", label: "Boiler asked", swc: "sw dash", sw: "" },

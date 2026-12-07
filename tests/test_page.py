@@ -52,20 +52,22 @@ def test_holding_counts_the_checks_still_to_go_and_most_open_leaves_out_always_o
     assert "max: r.order.length, unit: `of ${r.order.length}`" not in js
 
 
-def test_steps_today_are_compact_rows_with_dots_on_the_chart():
-    """0.7.1: one row per step (time above the change, a short reason), the full reason under a
-    tapped row, the last 4 until Show all; each step today is a dot on the Boiler asked line that
-    opens its row."""
+def test_steps_today_are_compact_rows():
+    """0.7.1: one row per step; on a phone the time above the change, a short reason and the full one
+    under a tapped row; the last 4 until Show all. 0.7.2: no dots on the chart (they drifted off
+    the recorded line); on a wide page each row is one line with the full reason."""
     js = (ROOT / "frontend/underfloor-heating-page.js").read_text()
-    for here in ('data-act="ak-open"', 'data-act="ak-all"', 'data-act="ak-dot"', "_askShort(", "open(?![a-z])", ".akrow{", ".akwhy{",
-                 ".akdot{", "Show all ${", "last ${SHOWN} of ${", 'aria-expanded="${open}"'):
+    for here in ('data-act="ak-open"', 'data-act="ak-all"', "_askShort(", "open(?![a-z])", ".akrow{", ".akwhy{",
+                 "Show all ${", "last ${SHOWN} of ${", 'aria-expanded="${open}"', '<span class="f">${esc(x.why)}</span>',
+                 ".akrow .f{", ".akrow .s{display:none}"):
         assert here in js, here
-    assert '<span class="why">${esc(x.why)}</span></div>`' not in js  # the old two-line row
+    for gone in ("akdot", "ak-dot", "_askDots("):
+        assert gone not in js, gone
 
 
 def test_the_new_step_classes_collide_with_nothing():
     """0.6.0 broke every chart by reusing a class name: each new class has one base rule."""
     import re
     js = (ROOT / "frontend/underfloor-heating-page.js").read_text()
-    for cls in ("akrow", "akwhy", "akdot", "akmore", "aksum"):
+    for cls in ("akrow", "akwhy", "akmore", "aksum"):
         assert len(re.findall(r"(?:^|\n)\." + cls + r"\{", js)) == 1, cls
