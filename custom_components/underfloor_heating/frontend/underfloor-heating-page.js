@@ -788,8 +788,9 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom, 0px))}
 }
 `;
 
-/** The phone header's icons: stroke glyphs that take the text colour (the same as NSPanel Companion's). */
 const SHOWN = 4; // Steps today: rows shown until Show all
+
+/** The phone header's icons: stroke glyphs that take the text colour (the same as NSPanel Companion's). */
 const BAR_ICONS = {
   menu: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
