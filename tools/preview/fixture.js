@@ -26,14 +26,14 @@
     setup: { finished: [1, 2] }, settings: { actuator_s: 180 }, isolated: null, calibrated: true,
   };
   const config = {
-    loops: Object.fromEntries(data.loops.map((l) => [String(l.n), { n: l.n, name: l.name, relay: l.relay, valve_type: "no", rooms: l.rooms.map((r) => r.id),
+    loops: Object.fromEntries(data.loops.map((l) => [String(l.n), { n: l.n, name: l.name, relay: l.relay, valve_type: "no", always_open: l.n === 1, rooms: l.rooms.map((r) => r.id),
       areas: { 1: ["living_room"], 2: ["living_room"], 3: ["living_room"], 4: ["laundry", "toilet", "hallway"], 5: [], 6: ["bathroom"] }[l.n] }])),
     area_rules: { bathroom: { mode: "sensor", sensor: "sensor.bathroom_inside_switch_device_temperature", target: 21 },
       laundry: { mode: "sensor", sensor: "sensor.boiler_outlet_device_temperature", target: 21 },
       toilet: { mode: "follow", follow_area: "hallway" }, hallway: { mode: "sensor", sensor: "sensor.entryway_door_switch_device_temperature", target: 21 } },
     rooms: { living_room: { id: "living_room", name: "Living room", source: "rt", sensor: null, floor_sensor: null, surface_max: 27, order: [2, 1, 3, 4], most_open: 2, window_sensor: "binary_sensor.living_room_window" } },
     shared: {},
-    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, flow_one: {}, flow_all: {}, cal_loop: 1, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, floor_margin: 4, ask_mode: "adaptive", ask_fixed: null, ask_want: 29, ask_close: 0.5, ask_start: 40, ask_min: 35, ask_max: 45, ask_step: 2, ask_check_s: 1200, ask_lower_s: 7200, ask_gain: 0.3, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
+    settings: { min_open_s: 3600, min_closed_s: 1800, actuator_s: 180, pump_plug: null, pump_start_s: 180, pump_stop_s: 180, pump_speed: 2, flow_one: {}, flow_all: {}, cal_loop: 1, mixing: 38, guard_warn: 43, guard_cut: 48, add_below: 1, add_after_s: 7200, rotate: false, window_pause: true, window_delay_s: 900, surface_limit: false, season: true, floor_margin: 4, ask_mode: "adaptive", ask_fixed: null, ask_want: 29, ask_close: 0.5, ask_start: 40, ask_min: 35, ask_max: 45, ask_step: 2, ask_check_s: 1200, ask_down_checks: 2, always_margin: 0.5, exercise: { enabled: true, weekday: 6, hour: 11, minutes: 10 } },
     supply: "sensor.under_floor_heating_temperature_supply", ret: "sensor.under_floor_heating_temperature_return",
   };
   // History for whatever range is asked: loops 1 and 6 open most days, the pump with them; with a
@@ -99,10 +99,10 @@
   // Boiler temperature for the floor: Adaptive, holding 40 °C with the floor water inside the band.
   const d0 = new Date(); d0.setHours(0, 0, 0, 0); const at = (h, m) => d0.getTime() / 1000 + h * 3600 + m * 60;
   const steps = [[at(0, 5), 40, "start", "Loop 6 · Window side opened: started at 40 °C"], [at(0, 30), 40, "hold", "Floor water 29.0 °C, within 28.5–29.5"],
-    [at(2, 30), 38, "down", "Held 2 h at 40 · trying lower"], [at(2, 55), 40, "back", "Floor water 27.9 °C, below 28.5: 38 was too little · back to 40, holding 2 h"],
-    [at(3, 15), 40, "hold", "Floor water 29.1 °C, within 28.5–29.5"]].filter((x) => x[0] < now).map(([t, flow, kind, why]) => ({ t, flow, kind, why }));
-  data.ask = { mode: "adaptive", flow: 40, fixed: 42, mixing: 38, adaptive: { phase: "holding", flow: 40, last: 29.3, held_since: now - 40 * 60, blocked_until: null,
-    next_at: now + 9 * 60, window: 29.2, steps, want: 29, close: 0.5, low: 35, high: 45, step: 2, check_s: 1200, lower_s: 7200, gain: 0.3 } };
+    [at(2, 30), 44, "remembered", "Loops 1, 3 opened: 4 open, back to 44 °C, which held before"], [at(2, 55), 44, "hold", "Floor water 29.2 °C, within 28.5–29.5"],
+    [at(3, 15), 40, "remembered", "Loops 1, 3 closed: 2 open, back to 40 °C, which held before"]].filter((x) => x[0] < now).map(([t, flow, kind, why]) => ({ t, flow, kind, why }));
+  data.ask = { mode: "adaptive", flow: 40, fixed: 42, mixing: 38, adaptive: { phase: "holding", flow: 40, last: 29.3, above: 1, short_since: null, memory: { 2: 40, 4: 44 }, hot_water: true,
+    next_at: now + 9 * 60, window: 29.2, steps, want: 29, close: 0.5, low: 35, high: 45, step: 2, check_s: 1200, down_checks: 2 } };
   const askAt = (t) => { const h = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60; return h >= 2.5 && h < 2.95 ? 38 : 40; };
   const askPts = (start, end, step, cool) => {
     const out = [];

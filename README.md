@@ -21,6 +21,9 @@ manifold now, its history and its settings.
     next one only when the room stays behind;
   - a loop shared by several rooms opens for the coldest and closes early when
     any room overheats;
+  - a loop can be *always open in the heating season* (along a cold window,
+    say): it then closes only when its room is clearly over target, and takes
+    no place in the room's order;
   - minimum open and closed times, window pauses and frost protection apply.
 - **Supply guard.** In case the mixing valve fails: a warning above the
   mixing valve + 5 °C, and every loop closes above + 10 °C until the supply has
@@ -28,10 +31,12 @@ manifold now, its history and its settings.
 - **Boiler temperature for the floor.** While a loop is open, the linked boiler
   ([Boiler (eBUS)](https://github.com/hestiaworks/ebus-boiler-integration))
   is asked for warm enough water. *Adaptive* watches the floor water after the
-  mixing valve and asks the least that keeps it at the temperature you want:
-  a step up while it falls short, a step back when a step does not help (the
-  mixing valve is then the limit), and now and then a step lower while it holds.
-  Every step and its reason is listed on Now. *Fixed* always asks one value.
+  mixing valve and keeps it at the temperature you want: a step up while it
+  falls short, a step down after a few checks above. A value that holds is
+  remembered for that number of open loops and asked at once when that many
+  are open again. Minutes the boiler spends on hot water for the taps are not
+  counted. Every step and its reason is listed on Now. *Fixed* always asks one
+  value.
 - **Pump.** With a plug chosen, the pump starts a few minutes after the first
   valve opens and stops after the last closes. Once a week out of the heating
   season every valve and the pump are exercised.

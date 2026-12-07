@@ -2554,19 +2554,16 @@ class UnderfloorHeatingPage extends HTMLElement {
     const lo = +(ad.want - ad.close).toFixed(2), hi = +(ad.want + ad.close).toFixed(2);
     const w = ad.last != null ? `${f1(ad.last)} °C` : null;
     const flow = ad.flow;
+    const downs = ad.down_checks > 1 ? `${ad.down_checks} checks in a row` : "a check";
     switch (ad.phase) {
       case "idle": return ["Nothing asked", `No loop is open. When one opens, it starts at ${a.flow} °C.`, "Idle", "status offline"];
-      case "settling": return ["Started", `Started at ${flow} °C${nx ? `. First check at ${hhmm(nx)}` : ""}: it steps up if the floor water is below ${lo}, down if above ${hi}.`, "Starting", "status waiting"];
-      case "rising": return ["Stepping up", `Floor water ${w}, below ${lo}: asked ${step} °C more.${nx ? ` <span class="mut">Next check at ${hhmm(nx)}: another step if it is still short, or back down if that step added less than ${ad.gain} °C.</span>` : ""}`, "Rising", "status waiting"];
-      case "lower": return ["Trying lower", `Trying ${flow} °C.${nx ? ` <span class="mut">At ${hhmm(nx)} it keeps it if the floor water is still at least ${lo}, or goes back to ${flow + step}.</span>` : ""}`, "Trying lower", "status waiting"];
-      case "valve_limit": return ["Valve limit", `The last step warmed the floor water by less than ${ad.gain} °C. Asking the boiler for more won't help: the mixing valve is holding the floor water at about ${w}. Turn the valve up a little, or set Floor water wanted to ${ad.last != null ? Math.round(ad.last * 2) / 2 : "what it reaches"}.${ad.blocked_until ? ` Trying again at ${hhmm(ad.blocked_until)}, or sooner if loops open or close or the floor water drops.` : ""}`, "Valve limit", "status warn"];
-      case "changed": return ["Loops changed", `Loops opened or closed, so the floor needs a different amount of heat: the earlier valve limit no longer applies.${nx ? ` <span class="mut">Next check at ${hhmm(nx)}: a step up if the floor water is below ${lo}, down if above ${hi}.</span>` : ""}`, "Changed", "status waiting"];
-      case "ceiling": return ["At the most it may ask", `Floor water ${w}, below ${lo}, but ${flow} °C is the most it may ask. Allow more in Settings, or turn the mixing valve up a little.`, "Ceiling", "status warn"];
+      case "settling": return ["Started", `Asking ${flow} °C${nx ? `. Next check at ${hhmm(nx)}` : ""}: it steps up if the floor water is below ${lo}, and down after ${downs} above ${hi}.`, "Starting", "status waiting"];
+      case "rising": return ["Stepping up", `Floor water ${w}, below ${lo}: asked ${step} °C more.${nx ? ` <span class="mut">Next check at ${hhmm(nx)}: another step if it is still short.</span>` : ""}`, "Rising", "status waiting"];
+      case "ceiling": return ["At the most it may ask", `Floor water ${w}, below ${lo}, but ${flow} °C is the most it may ask. If it stays short for an hour, turn the mixing-valve knob up a little.`, "Ceiling", "status warn"];
+      case "knob": return ["Turn the valve knob up", `Floor water ${w}, below ${lo} for an hour at ${flow} °C, the most it may ask. More from the boiler won't help now: turn the knob of the mixing valve up a little.`, "Valve knob", "status warn"];
       case "lowest": return ["At the least it may ask", `Floor water ${w}, above ${hi}, but ${flow} °C is the least it may ask. Lower Never ask less than in Settings, or the mixing valve.`, "Lowest", "status warn"];
-      default: {
-        const at = ad.held_since != null ? ad.held_since + ad.lower_s : null;
-        return ["Holding", `Holding: the floor water has been where you want it${ad.held_since ? ` since ${hhmm(ad.held_since)}` : ""}.${at && flow > ad.low ? ` <span class="mut">At ${hhmm(at)} it will try ${Math.max(flow - step, ad.low)} °C, and come back to ${flow} if the floor water drops below ${lo}.</span>` : ""}`, "Holding", "status online"];
-      }
+      default:
+        return ["Holding", `Holding ${flow} °C: the floor water is where you want it, so ${flow} °C is remembered for this many open loops.${ad.above ? ` <span class="mut">Above ${hi} at ${ad.above} of ${ad.down_checks} checks: one more and it steps down.</span>` : ""}`, "Holding", "status online"];
     }
   }
 
@@ -2580,9 +2577,10 @@ class UnderfloorHeatingPage extends HTMLElement {
       const dv = prev != null ? x.flow - prev : 0;
       const sign = dv > 0 ? `+${dv}` : `−${-dv}`;
       const [v, c] = x.kind === "start" ? [`${x.flow} °C`, ""]
-        : x.kind === "hold" ? [`holding ${x.flow} °C`, "ok"]
-          : x.kind === "ceiling" || x.kind === "lowest" ? [`at ${x.flow} °C`, "warn"]
-            : dv ? [`${sign} → ${x.flow} °C`, dv > 0 || x.kind === "limit" ? "up" : ""] : [`${x.flow} °C`, ""];
+        : x.kind === "remembered" ? [`→ ${x.flow} °C`, dv > 0 ? "up" : ""]
+          : x.kind === "hold" ? [`holding ${x.flow} °C`, "ok"]
+            : ["ceiling", "lowest", "knob"].includes(x.kind) ? [`at ${x.flow} °C`, "warn"]
+              : dv ? [`${sign} → ${x.flow} °C`, dv > 0 ? "up" : ""] : [`${x.flow} °C`, ""];
       rows.push(`<div class="akstep"><span class="t">${hhmm(x.t)}</span><span class="v ${c}">${esc(v)}</span><span class="why">${esc(x.why)}</span></div>`);
     });
     return rows.length ? rows.reverse().join("") : `<div class="row"><div class="grow small">No steps yet today.</div></div>`;
@@ -2612,7 +2610,7 @@ class UnderfloorHeatingPage extends HTMLElement {
     const top = `<div class="aktop">
       <div class="akn"><span class="lbl">Asking the boiler</span><span class="big">${a.flow}<span class="unit">°C</span></span><span class="small">between ${ad.low} and ${ad.high}${d.floor_minimum.sent ? "" : " · not sent: no loop open"}</span></div>
       <div class="akn"><span class="lbl">Floor water</span><span class="big${shown == null ? "" : inBand ? " ok" : " off"}">${f1(shown)}<span class="unit">°C</span></span><span class="small">wanted ${+ad.want} ± ${ad.close} · ${ad.last != null ? `last ${Math.round(ad.check_s / 60)} min` : "now"}</span></div>
-      <div class="aktext">${bar}<div class="aknow"><span class="${cls}">${pill}</span> ${text}</div></div></div>`;
+      <div class="aktext">${bar}<div class="aknow"><span class="${cls}">${pill}</span> ${text}</div>${ad.hot_water ? `<div class="small">Hot water for the taps now: the floor water dips, so these minutes are not counted.</div>` : ""}</div></div>`;
     return `<section>${title}<div class="band">${top}${this._askChart(ad)}
       <div class="row akhead"><span class="lbl">Steps today</span></div>${this._askSteps(ad)}</div></section>`;
   }
@@ -2879,24 +2877,23 @@ class UnderfloorHeatingPage extends HTMLElement {
       const n = (v) => (typeof v === "number" ? +v.toFixed(2) : v);
       const lo = n(s.ask_want - s.ask_close), hi = n(s.ask_want + s.ask_close);
       const rules = [
-        `When the first loop opens, ask ${n(s.ask_start)} °C. Every ${dur(s.ask_check_s)}, look at the floor water averaged since the last check.`,
-        `Floor water below ${lo} °C (wanted ${n(s.ask_want)} − ${n(s.ask_close)}): ask ${n(s.ask_step)} °C more, up to ${n(s.ask_max)} °C.`,
-        `If that step warmed the floor water by less than ${n(s.ask_gain)} °C, take it back and stop stepping up: the mixing valve is the limit. Now says so, and suggests turning the valve up or lowering Floor water wanted. It tries again after ${dur(2 * s.ask_check_s)}, or at the next check if loops open or close or the floor water drops more than ${n(s.ask_close)} °C below where the valve held it.`,
-        `Floor water between ${lo} and ${hi} °C: hold. After holding ${dur(s.ask_lower_s)}, try ${n(s.ask_step)} °C less, never below ${n(s.ask_min)} °C. If the floor water then drops below ${lo} °C, go back up and hold another ${dur(s.ask_lower_s)}.`,
-        `Floor water above ${hi} °C: ask ${n(s.ask_step)} °C less straight away.`,
+        `When the first loop opens, or loops open or close, ask the value that held before with that many loops open. With none remembered yet, start at ${n(s.ask_start)} °C.`,
+        `Every ${dur(s.ask_check_s)}, look at the floor water averaged since the last check. The 5 min after a change and the time the boiler makes hot water for the taps are not counted.`,
+        `Floor water below ${lo} °C (wanted ${n(s.ask_want)} − ${n(s.ask_close)}): ask ${n(s.ask_step)} °C more, up to ${n(s.ask_max)} °C. Still short an hour at ${n(s.ask_max)} °C: Now says to turn the mixing-valve knob up.`,
+        `Floor water between ${lo} and ${hi} °C: keep the value, and remember it for this many open loops.`,
+        `Floor water above ${hi} °C at ${s.ask_down_checks > 1 ? `${s.ask_down_checks} checks in a row` : "a check"}: ask ${n(s.ask_step)} °C less, never below ${n(s.ask_min)} °C.`,
       ];
       body = `${now}${group("The floor", [
         f("ask_want", "Floor water wanted", { step: 0.5, min: 20, max: s.guard_warn - 1, unit: "°C" }, "What should reach the floor pipes. Check the floor with your hand or a thermal camera: about 25–26 °C at the surface is warm and safe for most floors."),
         f("ask_close", "Close enough", { step: 0.1, min: 0.1, max: 3, unit: "± °C" }, "Floor water this close to wanted counts as reached.")])}
       ${group("The boiler", [
-        f("ask_start", "Start at", { step: 1, min: s.ask_min, max: s.ask_max, unit: "°C" }, "Asked when the first loop opens, and after a restart."),
+        f("ask_start", "Start at", { step: 1, min: s.ask_min, max: s.ask_max, unit: "°C" }, "Asked when loops open and no value is remembered for that many yet."),
         f("ask_min", "Never ask less than", { step: 1, min: 20, max: s.ask_max, unit: "°C" }, "Below this the mixing valve starves even if the floor water looks fine for a while."),
         f("ask_max", "Never ask more than", { step: 1, min: s.mixing + 1, max: 75, unit: "°C" }, "The highest it may go, however short the floor water falls.")])}
       ${group("Steps", [
         f("ask_step", "Step", { step: 0.5, min: 0.5, max: 10, unit: "°C" }, "Added or taken off each time."),
         f("ask_check_s", "Check every", { scale: 60, step: 5, min: 5, max: 120, unit: "min" }, "The floor water settles 5–10 min after a change."),
-        f("ask_lower_s", "Try lower every", { scale: 60, step: 30, min: 30, max: 1440, unit: "min" }, "While the floor water holds, how often to try one step down."),
-        f("ask_gain", "A step up must add at least", { step: 0.1, min: 0.05, max: 3, unit: "°C" }, "Less than this and the mixing valve is the limit, not the boiler.")])}
+        f("ask_down_checks", "Step down after", { step: 1, min: 1, max: 6, unit: "checks above" }, "More checks: the boiler comes down more slowly. A step up never waits.")])}
       <div class="row akgroup"><span class="lbl">What it does, with these numbers</span></div>
       <ol class="akrules">${rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ol>`;
     }
@@ -3283,6 +3280,13 @@ class UnderfloorHeatingPage extends HTMLElement {
 
   _text(field, value, aria, { nullable = false, placeholder = "" } = {}) {
     return `<input class="inp" type="text" data-field="${field}"${nullable ? " data-nullable=1" : ""} value="${esc(value ?? "")}" placeholder="${esc(placeholder)}" aria-label="${esc(aria)}">`;
+  }
+
+  /** Leading, Standby, or Always open: an always-open loop takes no place among the leaders. */
+  _orderRole(d, r, n) {
+    if (d.loops[String(n)]?.always_open) return `<span class="role lead">Always open</span>`;
+    const lead = r.order.filter((m) => !d.loops[String(m)]?.always_open).indexOf(n) < r.most_open;
+    return `<span class="role${lead ? " lead" : ""}">${lead ? "Leading" : "Standby"}</span>`;
   }
 
   _tog(path, on, aria) {
@@ -3676,6 +3680,9 @@ class UnderfloorHeatingPage extends HTMLElement {
         ${erow("Name", `<div class="ewide">${this._text(`loops.${l.n}.name`, l.name, `Loop ${l.n} name`)}</div><div class="small">Shown everywhere as "${esc(fullName(l))}": on Now, in the history and in the logbook.</div>`)}
         ${erow(`<span class="codeline">Valve type${typeInfo}</span>`, `<div class="seg" role="group" aria-label="Valve type">${[["no", "Normally open"], ["nc", "Normally closed"]].map(([k, label]) => `<button class="${l.valve_type === k ? "on" : ""}" data-act="vtype" data-v="${l.n}:${k}">${label}</button>`).join("")}</div><div class="small">Normally open valves draw power to close.</div>`)}
         ${erow("Relay", `<div class="ewide">${rp.box}</div>${rp.panel}<div class="small">The switch that opens and closes this loop.</div>`)}
+        ${erow("Always open in the heating season", `${this._tog(`loops.${l.n}.always_open`, !!l.always_open, "Always open in the heating season")}<div class="small">${l.always_open
+          ? `Open whatever the room asks. Closes only for the supply guard, the surface limit, an open window, the season's end, or the room more than ${this._num("settings.always_margin", d.settings.always_margin, { step: 0.1, min: 0.1, max: 3, unit: "°C", aria: "Always-open loops close when the room is over its target by" })} over target (the same for every always-open loop). Not counted in most loops open at once.`
+          : "Off: the room opens and closes it. On: it stays open all season, for example along a cold window."}</div>`, `loops.${l.n}.always_open`)}
         ${erow("Heats", `${this._ac(`loop:${l.n}`, shown, { sug, aria: "Areas this loop heats" })}${ferrHtml(err)}
           <span class="small">Areas come from Home Assistant. <button class="lnk quiet" data-act="ha-areas">Missing one? Add it in Home Assistant.</button></span>`, `loops.${l.n}.areas`)}
         ${areaHead}
@@ -3862,7 +3869,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       const openNow = r.order.filter((n) => ["open", "opening"].includes(liveLoops[n]?.valve)).length;
       return `<div class="band"><div class="row tall"><span class="lidx idx">${Math.min(...r.order)}–${Math.max(...r.order)}</span><div class="grow"><div>${esc(r.name)}</div><div class="sub">${esc(r.areas.map((a) => this._areaName(a)).join(", "))} · ${openNow} of ${r.order.length} open now</div></div><span>${live ? this._roomCell(live) : ""}</span></div>
         <div class="row"><div class="grow small codeline">Loop order${orderInfo}</div></div>
-        ${r.order.map((n, i) => `<div class="orow"><span class="idx">${i + 1}</span><div>${esc(fullName(d.loops[String(n)]))}<span class="role${i < r.most_open ? " lead" : ""}">${i < r.most_open ? "Leading" : "Standby"}</span></div>
+        ${r.order.map((n, i) => `<div class="orow"><span class="idx">${i + 1}</span><div>${esc(fullName(d.loops[String(n)]))}${this._orderRole(d, r, n)}</div>
           <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="dec|${esc(r.id)}|${i}|-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="dec|${esc(r.id)}|${i}|1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
         <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`dec.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
           <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, min: 0.1, max: 5, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, min: 0.5, max: 12, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>
@@ -3883,7 +3890,7 @@ class UnderfloorHeatingPage extends HTMLElement {
         const openNow = r.order.filter((n) => ["open", "opening"].includes(liveLoops[n]?.valve)).length;
         return `<div class="band"><div class="row tall"><span class="lidx idx">${Math.min(...r.order)}–${Math.max(...r.order)}</span><div class="grow"><div>${esc(r.name)}</div><div class="sub">${openNow} of ${r.order.length} open now</div></div><span>${live ? this._roomCell(live) : ""}</span></div>
           <div class="row"><div class="grow small codeline">Loop order${orderInfo}</div></div>
-          ${r.order.map((n, i) => `<div class="orow"><span class="idx">${i + 1}</span><div>${esc(fullName(d.loops[String(n)]))}<span class="role${i < r.most_open ? " lead" : ""}">${i < r.most_open ? "Leading" : "Standby"}</span></div>
+          ${r.order.map((n, i) => `<div class="orow"><span class="idx">${i + 1}</span><div>${esc(fullName(d.loops[String(n)]))}${this._orderRole(d, r, n)}</div>
             <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="${rk}|${esc(r.id)}|${i}|-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="${rk}|${esc(r.id)}|${i}|1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
           <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`${rk}.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
             <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, min: 0.1, max: 5, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, min: 0.5, max: 12, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>

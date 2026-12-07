@@ -29,3 +29,15 @@ def test_nothing_but_the_chart_kit_lays_out_the_chart_container():
            if re.search(r"(^|,)\s*\.ck(\s*[{,+]|\s*$|\.(?!tlk|dual)[\w-]+\s*$)", sel.strip())
            and re.search(r"grid-template-columns|display\s*:", body)]
     assert bad == []
+
+
+def test_the_page_follows_the_0_7_adaptive_and_always_open_loops():
+    """0.7.0: no valve-limit test or try-lower; Step down after; the knob warning; hot water;
+    a loop can be always open in the heating season."""
+    js = (ROOT / "frontend/underfloor-heating-page.js").read_text()
+    for gone in ("ask_lower_s", "ask_gain", '"valve_limit"', "Try lower every", "ad.gain", "held_since", "blocked_until"):
+        assert gone not in js, gone
+    for here in ("ask_down_checks", "Step down after", 'case "knob"', "ad.hot_water", '"remembered"',
+                 "loops.${l.n}.always_open", "Always open in the heating season", "settings.always_margin",
+                 "_orderRole("):
+        assert here in js, here
