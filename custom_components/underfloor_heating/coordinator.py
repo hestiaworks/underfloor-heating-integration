@@ -53,6 +53,7 @@ from .valves import ValveTrack, needs_resend, relay_means_open, relay_on, report
 
 _LOGGER = logging.getLogger(__name__)
 TICK = timedelta(seconds=60)
+HOT_WATER_HOLD_S = 900  # the boiler's status unknown: its last known phase holds this long
 RT_GONE_S = 60  # a Room Thermostat room missing this long, over two passes, while Room Thermostat runs: deleted
 SENSOR_STALE_S = 90 * 60  # an area's own sensor: a reading older than this is no reading
 OWN_REPORT_S = 15  # a relay report this soon after our own write of that state is ours
@@ -105,6 +106,8 @@ class UfhCoordinator:
         self.request_flow: float | None = None
         self.boiler_ok_at: float | None = None  # when the boiler last took a request: Linked modules shows it
         self._ad_at: float | None = None  # the last pass the floor water was counted at
+        self._hw_known: tuple[bool, float] | None = None  # (hot water for the taps, when last known)
+        self._was_hot = False
         self._ask_mode: str | None = None
         self.last_acc: float | None = None
         self.supply: float | None = None
@@ -711,22 +714,37 @@ class UfhCoordinator:
             return
         self.entry.async_create_background_task(self.hass, coro, f"underfloor_heating {name}")
 
+    def _boiler_entity(self, key: str) -> str | None:
+        """The linked boiler's entity for `key`; unlinked, the only one there is. Never a guess among several."""
+        boilers = [e for e in er.async_get(self.hass).entities.values()
+                   if e.platform == "ebus_boiler" and e.unique_id.endswith(f"_{key}")]
+        link = self.store.links.get("ebus_boiler")
+        if link is not None:
+            boilers = [b for b in boilers if b.unique_id == f"{link.entry_id}_{key}"]
+        return boilers[0].entity_id if len(boilers) == 1 else None
+
     def _ask_ids(self) -> dict[str, str]:
         cfg = self.store.config
         ids = {"supply": cfg.supply}
         if cfg.settings.pump_plug:
             ids["pump"] = cfg.settings.pump_plug
-        boilers: list = []
-        for entry in er.async_get(self.hass).entities.values():
-            if entry.platform == "ebus_boiler" and entry.unique_id.endswith("_flow_request"):
-                boilers.append(entry)
-        # The linked boiler's request; unlinked, the only one there is. Never a guess among several.
-        link = self.store.links.get("ebus_boiler")
-        if link is not None:
-            boilers = [b for b in boilers if b.unique_id == f"{link.entry_id}_flow_request"]
-        if len(boilers) == 1:
-            ids["asked"] = boilers[0].entity_id
+        if (asked := self._boiler_entity("flow_request")) is not None:
+            ids["asked"] = asked
         return ids
+
+    def _hot_water(self, now: float) -> bool:
+        """The boiler is making hot water for the taps (status phase hot_water). The floor water
+        dips while it does. The status often reads unknown for a moment: the last known phase
+        holds for HOT_WATER_HOLD_S."""
+        eid = self._boiler_entity("status_code")
+        st = self.hass.states.get(eid) if eid else None
+        phase = st.attributes.get("phase") if st is not None and st.state not in ("unknown", "unavailable") else None
+        if phase is not None:
+            self._hw_known = (phase == "hot_water", now)
+            return self._hw_known[0]
+        if self._hw_known is not None and now - self._hw_known[1] <= HOT_WATER_HOLD_S:
+            return self._hw_known[0]
+        return False
 
     def _loops_why(self, was: tuple[int, ...], now_open: list[int]) -> str:
         """'Loops 1, 2 opened · Loop 6 closed', for the Adaptive step list."""
@@ -768,9 +786,13 @@ class UfhCoordinator:
             else:
                 if tuple(open_loops) != st.loops:
                     st = asking.loops_changed(st, a, now, tuple(open_loops), self._loops_why(st.loops, open_loops))
+                hot = self._hot_water(now)
+                if self._was_hot and not hot:
+                    st = asking.hot_water_ended(st, now)
+                self._was_hot = hot
                 pump_ok = not s.pump_plug or self.pump_on is True
                 counting = (any(v == "open" for v in self.valves.values()) and pump_ok and self.exercise is None
-                            and self.request_at is not None and self.request_flow == st.flow)
+                            and self.request_at is not None and self.request_flow == st.flow and not hot)
                 if prev_at is not None:
                     st = asking.count(st, self.supply, counting, max(prev_at, now - 120), now)
                 st = asking.check(st, a, now)
@@ -786,7 +808,7 @@ class UfhCoordinator:
         a, st = self.adaptive(), self.ad_state()
         return {"phase": st.phase, "flow": st.flow, "last": st.last, "next_at": asking.next_at(st, a),
                 "above": st.above, "short_since": st.short_since, "memory": dict(st.memory),
-                "hot_water": False,
+                "hot_water": self._was_hot,
                 "window": round(st.sum / st.secs, 2) if st.secs else None,
                 "steps": [asdict(x) for x in st.steps], "want": s.ask_want, "close": s.ask_close,
                 "low": s.ask_min, "high": s.ask_max, "step": s.ask_step, "check_s": s.ask_check_s,

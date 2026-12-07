@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
@@ -384,3 +385,46 @@ async def test_a_restart_starts_from_the_value_remembered_for_the_open_loops(has
     await c.async_start()
     assert c.ad_state().flow == 44
     assert c.ad_state().steps[-1].why == f"Restarted: started again at 44 °C, which held before with {n} open"
+
+
+STATUS = "sensor.boiler_status_code"
+
+
+def status(hass, code, phase=None):
+    reg = er.async_get(hass)
+    if reg.async_get(STATUS) is None:
+        reg.async_get_or_create("sensor", "ebus_boiler", "boiler-entry_status_code", suggested_object_id="boiler_status_code")
+    hass.states.async_set(STATUS, code, {"phase": phase} if phase else {})
+
+
+async def test_hot_water_for_the_taps_is_read_from_the_linked_boiler(hass, house, ufh):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    assert c._hot_water(1000.0) is False  # no status sensor
+    status(hass, "S.4", "heating")
+    assert c._hot_water(1000.0) is False
+    status(hass, "S.14", "hot_water")
+    assert c._hot_water(1060.0) is True
+    status(hass, "unknown")  # the status flickers to unknown mid-run: still hot water
+    assert c._hot_water(1060.0 + 14 * 60) is True
+    assert c._hot_water(1060.0 + 16 * 60) is False  # not known for longer than 15 min
+
+
+async def test_hot_water_minutes_are_not_counted(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    status(hass, "S.4", "heating")
+    await c.evaluate("test")
+    await advance(hass, freezer, 8)
+    counted = c.ad_state().secs
+    assert counted > 0
+    status(hass, "S.14", "hot_water")
+    await advance(hass, freezer, 5)
+    assert c.ad_state().secs == counted and c.ad_info()["hot_water"] is True
+    status(hass, "S.4", "heating")
+    await advance(hass, freezer, 4)  # the 5 min after it settle
+    assert c.ad_state().secs == counted and c.ad_info()["hot_water"] is False
+    await advance(hass, freezer, 3)
+    assert c.ad_state().secs > counted
