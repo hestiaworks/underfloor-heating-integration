@@ -428,3 +428,17 @@ async def test_hot_water_minutes_are_not_counted(hass, house, ufh, freezer):
     assert c.ad_state().secs == counted and c.ad_info()["hot_water"] is False
     await advance(hass, freezer, 3)
     assert c.ad_state().secs > counted
+
+
+async def test_the_hot_water_note_goes_when_every_loop_closes(hass, house, ufh, freezer):
+    runtime = rt(hass, ufh)
+    boiler(hass, runtime)
+    c = runtime.coordinator
+    status(hass, "S.14", "hot_water")
+    await c.evaluate("test")
+    await advance(hass, freezer, 1)
+    assert c.ad_info()["hot_water"] is True
+    for loop in (1, 5, 6):
+        await c.set_loop(loop, "closed")
+    await hass.async_block_till_done()
+    assert c.ad_state().flow is None and c.ad_info()["hot_water"] is False

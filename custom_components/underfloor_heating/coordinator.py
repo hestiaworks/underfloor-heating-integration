@@ -771,6 +771,7 @@ class UfhCoordinator:
         before = st
         open_loops = self._wants_heat(guard)
         if not open_loops:
+            self._was_hot = False  # nothing is counted while idle; the note is only for open loops
             if st.flow is not None:
                 st = asking.closed(st)
         else:

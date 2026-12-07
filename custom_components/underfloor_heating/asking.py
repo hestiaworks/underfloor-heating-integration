@@ -129,11 +129,16 @@ def loops_changed(st: AdState, a: Adaptive, now: float, loops: tuple[int, ...],
                   why: str = "The open loops changed") -> AdState:
     """Loops opened or closed while others stayed open: the floor needs a different amount of heat.
 
-    A value remembered for the new number of open loops is asked at once. The next few minutes of
-    mixing are not counted; the window itself carries on, so loops that come and go never stall it.
+    A value remembered for the new number of open loops is asked at once. A new number of open
+    loops starts a fresh window: what was counted before belongs to the old number (and maybe the
+    old value), so it must neither judge the new value nor be remembered for the new number. A swap
+    of loops at the same number keeps the window, so loops that come and go never stall it. The
+    next few minutes of mixing are not counted either way.
     """
     count_changed = len(loops) != len(st.loops)
     st = replace(st, loops=tuple(loops), calm_from=max(st.calm_from, now + SETTLE_S), above=0, short_since=None)
+    if count_changed:
+        st = replace(st, sum=0.0, secs=0.0, last_check=now if st.last_check is not None else None)
     mem = st.memory.get(_key(loops)) if count_changed else None
     if mem is None or st.flow is None or clamp(mem, a) == st.flow:
         return st
@@ -195,6 +200,8 @@ def check(st: AdState, a: Adaptive, now: float) -> AdState:
 
     st = replace(st, short_since=None)
     if avg > hi:
+        if st.phase in ("knob", "ceiling"):
+            st = replace(st, phase="holding")  # no longer short: the warning goes
         above = st.above + 1
         if above < a.down_checks:
             return replace(st, above=above)

@@ -2563,7 +2563,7 @@ class UnderfloorHeatingPage extends HTMLElement {
       case "knob": return ["Turn the valve knob up", `Floor water ${w}, below ${lo} for an hour at ${flow} °C, the most it may ask. More from the boiler won't help now: turn the knob of the mixing valve up a little.`, "Valve knob", "status warn"];
       case "lowest": return ["At the least it may ask", `Floor water ${w}, above ${hi}, but ${flow} °C is the least it may ask. Lower Never ask less than in Settings, or the mixing valve.`, "Lowest", "status warn"];
       default:
-        return ["Holding", `Holding ${flow} °C: the floor water is where you want it, so ${flow} °C is remembered for this many open loops.${ad.above ? ` <span class="mut">Above ${hi} at ${ad.above} of ${ad.down_checks} checks: one more and it steps down.</span>` : ""}`, "Holding", "status online"];
+        return ["Holding", `Holding ${flow} °C: the floor water is where you want it, so ${flow} °C is remembered for this many open loops.${ad.above ? ` <span class="mut">Above ${hi} at ${ad.above} of ${ad.down_checks} checks: ${ad.down_checks - ad.above === 1 ? "one more" : `${ad.down_checks - ad.above} more`} and it steps down.</span>` : ""}`, "Holding", "status online"];
     }
   }
 
@@ -3282,6 +3282,11 @@ class UnderfloorHeatingPage extends HTMLElement {
     return `<input class="inp" type="text" data-field="${field}"${nullable ? " data-nullable=1" : ""} value="${esc(value ?? "")}" placeholder="${esc(placeholder)}" aria-label="${esc(aria)}">`;
   }
 
+  /** How many of a room's loops share "most loops open at once": its always-open loops do not. */
+  _ownLoops(d, r) {
+    return r.order.filter((m) => !d.loops[String(m)]?.always_open).length;
+  }
+
   /** Leading, Standby, or Always open: an always-open loop takes no place among the leaders. */
   _orderRole(d, r, n) {
     if (d.loops[String(n)]?.always_open) return `<span class="role lead">Always open</span>`;
@@ -3871,7 +3876,7 @@ class UnderfloorHeatingPage extends HTMLElement {
         <div class="row"><div class="grow small codeline">Loop order${orderInfo}</div></div>
         ${r.order.map((n, i) => `<div class="orow"><span class="idx">${i + 1}</span><div>${esc(fullName(d.loops[String(n)]))}${this._orderRole(d, r, n)}</div>
           <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="dec|${esc(r.id)}|${i}|-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="dec|${esc(r.id)}|${i}|1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
-        <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`dec.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
+        <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`dec.${r.id}.most_open`, r.most_open, { min: 1, max: Math.max(1, this._ownLoops(d, r)), unit: `of ${this._ownLoops(d, r)}${this._ownLoops(d, r) < r.order.length ? " (always-open loops not counted)" : ""}`, aria: "Most loops open at once" })}</div>
           <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, min: 0.1, max: 5, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, min: 0.5, max: 12, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>
         ${this._appliedLine(r.order)}<div class="row"><div class="grow"><div class="codeline">Rotate leading loops daily${rotInfo}</div><div class="sub">${s.rotate ? "On: the order shifts by one each night." : "Off by default. The same loops lead every day."}</div></div>${this._tog("settings.rotate", s.rotate, "Rotate leading loops daily")}</div></div>`;
     }).join("")}</section>`;
@@ -3892,7 +3897,7 @@ class UnderfloorHeatingPage extends HTMLElement {
           <div class="row"><div class="grow small codeline">Loop order${orderInfo}</div></div>
           ${r.order.map((n, i) => `<div class="orow"><span class="idx">${i + 1}</span><div>${esc(fullName(d.loops[String(n)]))}${this._orderRole(d, r, n)}</div>
             <span class="ord"><button class="btn sm${i === 0 ? " off" : ""}" data-act="order" data-v="${rk}|${esc(r.id)}|${i}|-1" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button><button class="btn sm${i === r.order.length - 1 ? " off" : ""}" data-act="order" data-v="${rk}|${esc(r.id)}|${i}|1" aria-label="Move down" ${i === r.order.length - 1 ? "disabled" : ""}>↓</button></span></div>`).join("")}
-          <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`${rk}.${r.id}.most_open`, r.most_open, { min: 1, max: r.order.length, unit: `of ${r.order.length}`, aria: "Most loops open at once" })}</div>
+          <div class="row tall formrow"><div class="form2"><div><div class="lbl">Most loops open at once</div>${this._num(`${rk}.${r.id}.most_open`, r.most_open, { min: 1, max: Math.max(1, this._ownLoops(d, r)), unit: `of ${this._ownLoops(d, r)}${this._ownLoops(d, r) < r.order.length ? " (always-open loops not counted)" : ""}`, aria: "Most loops open at once" })}</div>
             <div><div class="lbl">Add the next loop when the room stays below target by</div><span class="inpu">${this._num("settings.add_below", s.add_below, { step: 0.1, min: 0.1, max: 5, unit: "°C for", aria: "Degrees below target" })}${this._num("settings.add_after_s", s.add_after_s, { scale: 3600, step: 0.5, min: 0.5, max: 12, unit: "h", aria: "Hours" })}</span><div class="small">Extra loops close again first, in reverse order, once the room recovers.</div></div></div></div>
           ${this._appliedLine(r.order)}<div class="row"><div class="grow"><div class="codeline">Rotate leading loops daily${rotInfo}</div><div class="sub">${s.rotate ? "On: the order shifts by one each night." : "Off by default. The same loops lead every day."}</div></div>${this._tog("settings.rotate", s.rotate, "Rotate leading loops daily")}</div></div>`;
       }).join("")}</section>`);

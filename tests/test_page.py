@@ -41,3 +41,12 @@ def test_the_page_follows_the_0_7_adaptive_and_always_open_loops():
                  "loops.${l.n}.always_open", "Always open in the heating season", "settings.always_margin",
                  "_orderRole("):
         assert here in js, here
+
+
+def test_holding_counts_the_checks_still_to_go_and_most_open_leaves_out_always_open_loops():
+    """Review of 0.7.0: "one more" was wrong with Step down after 3+; "of N" counted always-open loops."""
+    js = (ROOT / "frontend/underfloor-heating-page.js").read_text()
+    assert "one more and it steps down" not in js
+    assert "ad.down_checks - ad.above" in js
+    assert js.count("this._ownLoops(d, r)") >= 2
+    assert "max: r.order.length, unit: `of ${r.order.length}`" not in js

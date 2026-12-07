@@ -182,6 +182,7 @@ def test_back_inside_the_band_clears_the_knob_warning():
     assert st.phase == "knob"
     st, t = run(st, 29.0, 40, t)  # a whole window at 29.0
     assert st.phase == "holding" and st.short_since is None
+    assert st.steps[-1].kind == "hold"
 
 
 def test_hot_water_ended_starts_a_settle():
@@ -228,3 +229,30 @@ def test_a_new_floor_water_wanted_forgets_the_remembered_values():
     assert st.memory == {"2": 40}
     assert settings_changed(st, replace(A, high=50)).memory == {"2": 40}
     assert settings_changed(st, replace(A, want=30)).memory == {}
+
+
+def test_a_jump_to_a_remembered_value_is_not_judged_on_the_old_value_s_floor_water():
+    """Review: 2 loops at 40, floor water 28.0; at minute 17 a third opens and 44 is asked.
+    The check at minute 20 must not step up to 46 on minutes measured at 40."""
+    st, t = started()
+    st = replace(st, memory={"3": 44})
+    st, t = run(st, 28.0, 17, t)
+    st = loops_changed(st, A, t, (3, 5, 6))
+    assert st.flow == 44
+    st, t = run(st, 28.0, 3, t)
+    assert st.flow == 44 and st.memory == {"3": 44}
+
+
+def test_a_change_in_the_number_of_open_loops_starts_a_fresh_window():
+    st, t = started()
+    st, t = run(st, 29.0, 15, t)
+    st = loops_changed(st, A, t, (3, 5, 6))
+    assert st.secs == 0 and st.sum == 0 and st.last_check == t
+
+
+def test_floor_water_above_the_band_clears_the_knob_warning():
+    st, t = started()
+    st = replace(st, flow=45.0, phase="knob", short_since=t - KNOB_S, calm_from=t, last_check=t, sum=0.0, secs=0.0)
+    st, t = run(st, 30.0, 20, t)  # one whole check above: fewer than Step down after
+    assert st.flow == 45 and st.above == 1
+    assert st.phase == "holding"
